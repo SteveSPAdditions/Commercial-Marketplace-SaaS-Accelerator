@@ -500,6 +500,7 @@ Write-host "☁ Deploy Azure Resources"
 $WebAppNameService=$WebAppNamePrefix+"-asp"
 $WebAppNameAdmin=$WebAppNamePrefix+"-admin"
 $WebAppNamePortal=$WebAppNamePrefix+"-portal"
+$ManagedIdentityName=$WebAppNamePrefix+"-identity" # user-assigned identity presented to Entra as a federated credential on the fulfilment app registration
 $VnetName=$WebAppNamePrefix+"-vnet"
 $privateSqlEndpointName=$WebAppNamePrefix+"-db-pe"
 $privateKvEndpointName=$WebAppNamePrefix+"-kv-pe"
@@ -566,6 +567,36 @@ Write-host "      ➡️ Update Firewall"
 az keyvault update --name $KeyVault --resource-group $ResourceGroupForDeployment --default-action Deny --output $azCliOutput
 az keyvault network-rule add --name $KeyVault --resource-group $ResourceGroupForDeployment --vnet-name $VnetName --subnet $WebSubnetName --output $azCliOutput
 
+Write-host "   🔵 Managed Identity (federated credential for the Marketplace APIs)"
+Write-host "      ➡️ Create User-Assigned Identity"
+$ManagedIdentity = az identity create -g $ResourceGroupForDeployment -n $ManagedIdentityName --location $Location --only-show-errors | ConvertFrom-Json
+$ManagedIdentityId = $ManagedIdentity.id
+$ManagedIdentityClientId = $ManagedIdentity.clientId
+$ManagedIdentityPrincipalId = $ManagedIdentity.principalId
+Write-host "      ➡️ Add Federated Credential to the Fulfilment App Registration"
+$AuthMode = "Federated"
+$ExistingFic = az ad app federated-credential list --id $ADApplicationID --query "[?subject=='$ManagedIdentityPrincipalId'].name" --only-show-errors --output tsv
+if ($ExistingFic) {
+    Write-host "      ➡️ Federated credential '$ExistingFic' already present"
+}
+else {
+    $FicParameters = @{
+        name        = $ManagedIdentityName
+        issuer      = "https://login.microsoftonline.com/$TenantID/v2.0"
+        subject     = $ManagedIdentityPrincipalId
+        audiences   = @("api://AzureADTokenExchange")
+        description = "User-assigned identity $ManagedIdentityName on $WebAppNameAdmin and $WebAppNamePortal"
+    } | ConvertTo-Json -Compress
+    $FicParameterFile = Join-Path $env:TEMP "$WebAppNamePrefix-fic.json"
+    Set-Content -Path $FicParameterFile -Value $FicParameters -Encoding ascii
+    az ad app federated-credential create --id $ADApplicationID --parameters $FicParameterFile --only-show-errors --output $azCliOutput
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "      ⚠️  Could not add the federated credential. The web apps will start in Certificate (client secret) mode; run Enable-FederatedIdentity-Accelerator.ps1 -Stage Federate then -Stage Cutover later." -ForegroundColor Yellow
+        $AuthMode = "Certificate"
+    }
+    Remove-Item $FicParameterFile -ErrorAction SilentlyContinue
+}
+
 Write-host "   🔵 App Service Plan"
 Write-host "      ➡️ Create App Service Plan"
 az appservice plan create -g $ResourceGroupForDeployment -n $WebAppNameService --sku B1 --output $azCliOutput
@@ -574,24 +605,24 @@ Write-host "   🔵 Admin Portal WebApp"
 Write-host "      ➡️ Create Web App"
 az webapp create -g $ResourceGroupForDeployment -p $WebAppNameService -n $WebAppNameAdmin  --runtime dotnet:8 --output $azCliOutput
 Write-host "      ➡️ Assign Identity"
-$WebAppNameAdminId = az webapp identity assign -g $ResourceGroupForDeployment  -n $WebAppNameAdmin --identities [system] --query principalId -o tsv
+$WebAppNameAdminId = az webapp identity assign -g $ResourceGroupForDeployment  -n $WebAppNameAdmin --identities [system] $ManagedIdentityId --query principalId -o tsv
 Write-host "      ➡️ Setup access to KeyVault"
 Grant-KvAccessForPrincipal -KeyVault $KeyVault -ResourceGroupForDeployment $ResourceGroupForDeployment -PrincipalId $WebAppNameAdminId -AzCliOut $azCliOutput
 Write-host "      ➡️ Set Configuration"
 az webapp config connection-string set -g $ResourceGroupForDeployment -n $WebAppNameAdmin -t SQLAzure --output $azCliOutput --settings DefaultConnection=$DefaultConnectionKeyVault 
-az webapp config appsettings set -g $ResourceGroupForDeployment  -n $WebAppNameAdmin --output $azCliOutput --settings KnownUsers=$PublisherAdminUsers SaaSApiConfiguration__AdAuthenticationEndPoint=https://login.microsoftonline.com SaaSApiConfiguration__ClientId=$ADApplicationID SaaSApiConfiguration__ClientSecret=$ADApplicationSecretKeyVault SaaSApiConfiguration__FulFillmentAPIBaseURL=https://marketplaceapi.microsoft.com/api SaaSApiConfiguration__FulFillmentAPIVersion=2018-08-31 SaaSApiConfiguration__GrantType=client_credentials SaaSApiConfiguration__MTClientId=$ADApplicationIDAdmin SaaSApiConfiguration__IsAdminPortalMultiTenant=$IsAdminPortalMultiTenant SaaSApiConfiguration__Resource=20e940b3-4c77-4b0b-9a53-9e16a1b010a7 SaaSApiConfiguration__TenantId=$TenantID SaaSApiConfiguration__SignedOutRedirectUri=https://$WebAppNamePrefix-admin.azurewebsites.net/Home/Index/ SaaSApiConfiguration_CodeHash=$SaaSApiConfiguration_CodeHash
+az webapp config appsettings set -g $ResourceGroupForDeployment  -n $WebAppNameAdmin --output $azCliOutput --settings KnownUsers=$PublisherAdminUsers SaaSApiConfiguration__AdAuthenticationEndPoint=https://login.microsoftonline.com SaaSApiConfiguration__ClientId=$ADApplicationID SaaSApiConfiguration__ClientSecret=$ADApplicationSecretKeyVault SaaSApiConfiguration__FulFillmentAPIBaseURL=https://marketplaceapi.microsoft.com/api SaaSApiConfiguration__FulFillmentAPIVersion=2018-08-31 SaaSApiConfiguration__GrantType=client_credentials SaaSApiConfiguration__MTClientId=$ADApplicationIDAdmin SaaSApiConfiguration__IsAdminPortalMultiTenant=$IsAdminPortalMultiTenant SaaSApiConfiguration__Resource=20e940b3-4c77-4b0b-9a53-9e16a1b010a7 SaaSApiConfiguration__TenantId=$TenantID SaaSApiConfiguration__SignedOutRedirectUri=https://$WebAppNamePrefix-admin.azurewebsites.net/Home/Index/ SaaSApiConfiguration_CodeHash=$SaaSApiConfiguration_CodeHash Auth__Mode=$AuthMode Auth__ManagedIdentityClientId=$ManagedIdentityClientId Auth__FulfilmentAppId=$ADApplicationID
 az webapp config set -g $ResourceGroupForDeployment -n $WebAppNameAdmin --always-on true  --output $azCliOutput
 
 Write-host "   🔵 Customer Portal WebApp"
 Write-host "      ➡️ Create Web App"
 az webapp create -g $ResourceGroupForDeployment -p $WebAppNameService -n $WebAppNamePortal --runtime dotnet:8 --output $azCliOutput
 Write-host "      ➡️ Assign Identity"
-$WebAppNamePortalId= az webapp identity assign -g $ResourceGroupForDeployment  -n $WebAppNamePortal --identities [system] --query principalId -o tsv 
+$WebAppNamePortalId= az webapp identity assign -g $ResourceGroupForDeployment  -n $WebAppNamePortal --identities [system] $ManagedIdentityId --query principalId -o tsv 
 Write-host "      ➡️ Setup access to KeyVault"
 Grant-KvAccessForPrincipal -KeyVault $KeyVault -ResourceGroupForDeployment $ResourceGroupForDeployment -PrincipalId $WebAppNamePortalId -AzCliOut $azCliOutput
 Write-host "      ➡️ Set Configuration"
 az webapp config connection-string set -g $ResourceGroupForDeployment -n $WebAppNamePortal -t SQLAzure --output $azCliOutput --settings DefaultConnection=$DefaultConnectionKeyVault
-az webapp config appsettings set -g $ResourceGroupForDeployment  -n $WebAppNamePortal --output $azCliOutput --settings SaaSApiConfiguration__AdAuthenticationEndPoint=https://login.microsoftonline.com SaaSApiConfiguration__ClientId=$ADApplicationID SaaSApiConfiguration__ClientSecret=$ADApplicationSecretKeyVault SaaSApiConfiguration__FulFillmentAPIBaseURL=https://marketplaceapi.microsoft.com/api SaaSApiConfiguration__FulFillmentAPIVersion=2018-08-31 SaaSApiConfiguration__GrantType=client_credentials SaaSApiConfiguration__MTClientId=$ADMTApplicationIDPortal SaaSApiConfiguration__Resource=20e940b3-4c77-4b0b-9a53-9e16a1b010a7 SaaSApiConfiguration__TenantId=$TenantID SaaSApiConfiguration__SignedOutRedirectUri=https://$WebAppNamePrefix-portal.azurewebsites.net/Home/Index/ SaaSApiConfiguration_CodeHash=$SaaSApiConfiguration_CodeHash
+az webapp config appsettings set -g $ResourceGroupForDeployment  -n $WebAppNamePortal --output $azCliOutput --settings SaaSApiConfiguration__AdAuthenticationEndPoint=https://login.microsoftonline.com SaaSApiConfiguration__ClientId=$ADApplicationID SaaSApiConfiguration__ClientSecret=$ADApplicationSecretKeyVault SaaSApiConfiguration__FulFillmentAPIBaseURL=https://marketplaceapi.microsoft.com/api SaaSApiConfiguration__FulFillmentAPIVersion=2018-08-31 SaaSApiConfiguration__GrantType=client_credentials SaaSApiConfiguration__MTClientId=$ADMTApplicationIDPortal SaaSApiConfiguration__Resource=20e940b3-4c77-4b0b-9a53-9e16a1b010a7 SaaSApiConfiguration__TenantId=$TenantID SaaSApiConfiguration__SignedOutRedirectUri=https://$WebAppNamePrefix-portal.azurewebsites.net/Home/Index/ SaaSApiConfiguration_CodeHash=$SaaSApiConfiguration_CodeHash Auth__Mode=$AuthMode Auth__ManagedIdentityClientId=$ManagedIdentityClientId Auth__FulfilmentAppId=$ADApplicationID
 az webapp config set -g $ResourceGroupForDeployment -n $WebAppNamePortal --always-on true --output $azCliOutput
 
 #endregion
@@ -713,6 +744,7 @@ Write-host "      ➡️ Landing Page section:       https://$WebAppNamePrefix-p
 Write-host "      ➡️ Connection Webhook section: https://$WebAppNamePrefix-portal.azurewebsites.net/api/AzureWebhook"
 Write-host "      ➡️ Tenant ID:                  $TenantID"
 Write-host "      ➡️ AAD Application ID section: $ADApplicationID"
+Write-host "      ➡️ Marketplace API auth mode: $AuthMode (identity $ManagedIdentityName, client id $ManagedIdentityClientId)"
 $duration = (Get-Date) - $startTime
 Write-Host "Deployment Complete in $($duration.Minutes)m:$($duration.Seconds)s"
 Write-Host "DO NOT CLOSE THIS SCREEN.  Please make sure you copy or perform the actions above before closing."

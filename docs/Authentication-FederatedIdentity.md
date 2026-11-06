@@ -42,10 +42,25 @@ to `Certificate` (the App Service restarts automatically on a setting change).
 
 ## Azure-side prerequisites, rollout and rollback
 
-Owned by *SP Additions Federated Identity Rollout Plan v1 draft* and
-`Enable-FederatedIdentity-DEV.ps1` (repo `MarketPlace Listings`): user-assigned identity
-creation and assignment to the App Services, the federated identity credential on the fulfilment
-app registration, and the per-environment identity table (plan §2).
+Scripted by `deployment\Enable-FederatedIdentity-Accelerator.ps1` (stages `Identity`, `Federate`,
+`Settings`, `Cutover`, `Verify`, `Rollback`): user-assigned identity creation and assignment to
+`rau-admin` and `rau-portal`, the federated identity credential on the fulfilment app registration,
+and the `Auth__*` app settings. Run it from your own terminal, one stage at a time.
+
+The overall plan is *SP Additions Federated Identity Rollout Plan v1 draft*. The Legeris-side
+scripts (`Enable-FederatedIdentity-DEV.ps1`, `-CA`, `-USA`) target the R&U web app and
+function app, not the accelerator, and live in the user's Downloads folder; they were never
+checked in.
+
+**Fresh deployments** (`deployment\Deploy.ps1`) now do all of this in one pass: create the
+user-assigned identity `<prefix>-identity`, add the federated credential to the fulfilment app
+registration, assign the identity to both App Services alongside the system identity, and write
+`Auth__Mode=Federated`, `Auth__ManagedIdentityClientId` and `Auth__FulfilmentAppId`. If the
+credential cannot be added, the deploy falls back to `Auth__Mode=Certificate` and says so; run the
+`Federate` and `Cutover` stages of the rollout script afterwards. `Publish.ps1` only ships code and
+never touches app settings.
+
+All live regions and dev have run in Federated mode since late October 2026.
 
 Local development has no managed identity: leave `Auth:Mode` absent and the client-secret path
 runs exactly as before (user secrets / `appsettings.Development.json`).
