@@ -51,7 +51,12 @@ static class ConversionHelper
             },
             Term = new TermResult()
             {
-                TermUnit = subscription.Term.TermUnit.HasValue ? (Models.TermUnitEnum)subscription.Term.TermUnit :         Models.TermUnitEnum.P1M,
+                // Marketplace.SaaS.Client 3.x models TermUnit as an extensible-enum struct (string-backed),
+                // so map by name instead of casting; unknown or missing values fall back to P1M.
+                TermUnit = subscription.Term.TermUnit.HasValue
+                    && Enum.TryParse<Models.TermUnitEnum>(subscription.Term.TermUnit.Value.ToString(), out var termUnit)
+                    ? termUnit
+                    : Models.TermUnitEnum.P1M,
                 StartDate = subscription.Term.StartDate ?? default(DateTimeOffset),
                 EndDate = subscription.Term.EndDate ?? default(DateTimeOffset),
             },

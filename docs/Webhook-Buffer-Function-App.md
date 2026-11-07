@@ -730,13 +730,21 @@ az functionapp create `
   -p $plan `
   -s $funcStorage `
   --runtime dotnet-isolated `
-  --runtime-version 8 `
+  --runtime-version 10 `
   --functions-version 4 `
   --os-type Windows `
   --assign-identity
 
 # Always On — critical on a Dedicated plan so the worker doesn't idle out and cold-start.
 az functionapp config set -g $rg -n $funcApp --always-on true
+```
+
+For an app that already exists on an older stack, flip the runtime **before** deploying a
+.NET 10 package (a .NET 10 package on a v8.0 stack fails to start; the v10.0 stack still runs
+the previous package until the new zip lands):
+
+```powershell
+az functionapp config set -g $rg -n $funcApp --net-framework-version v10.0
 ```
 
 Add VNet integration into the portal's subnet. **Use explicit `--vnet` + `--subnet` names** — passing a full subnet resource ID to `--subnet` is unreliable across CLI versions and can silently no-op:

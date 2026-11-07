@@ -6,8 +6,8 @@ Commercial Marketplace SaaS Accelerator — a Microsoft open-source reference im
 
 ## Tech Stack
 
-- .NET 8 (SDK 8.0.303), ASP.NET Core MVC
-- Entity Framework Core 8 with Azure SQL Database
+- .NET 10 (SDK 10.0.1xx or later; global.json rolls forward within 10.0), ASP.NET Core MVC
+- Entity Framework Core 10 with Azure SQL Database
 - Azure AD / Entra ID (OpenID Connect) for authentication
 - Microsoft Marketplace APIs (Fulfillment v2 + Metering)
 - PowerShell deployment scripts for Azure provisioning

@@ -1,4 +1,4 @@
-# Copyright (c) Microsoft Corporation. All rights reserved.
+﻿# Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License. See LICENSE file in the project root for license information.
 
 #
@@ -9,6 +9,63 @@ Param(
    [string][Parameter(Mandatory)]$WebAppNamePrefix, # Prefix used for creating web applications
    [string][Parameter(Mandatory)]$ResourceGroupForDeployment # Name of the resource group to deploy the resources
 )
+
+# Pre-check: the solution targets .NET 10 (global.json rolls forward within 10.0.x).
+$dotnetversion = dotnet --version
+if (!$dotnetversion.StartsWith('10.')) {
+    Throw "Dotnet 10 SDK not found (dotnet --version returned '$dotnetversion'). Install the .NET 10 SDK and re-run."
+}
+
+# ---------------------------------------------------------------------------
+# Runtime-stack and deploy helpers.
+# A runtime-stack change restarts the site AND its Kudu (SCM) endpoint. Deploying before
+# Kudu is back yields "An existing connection was forcibly closed by the remote host" from
+# az webapp deploy (seen 2026-11-07 on the first .NET 10 publish). So: only flip when the
+# stack differs, then wait for Kudu to answer, and retry the upload a couple of times.
+# ---------------------------------------------------------------------------
+Function Set-DotnetRuntimeStack {
+    Param([string]$ResourceGroup, [string]$SiteName, [string]$Version = "v10.0")
+    $current = az webapp config show --resource-group $ResourceGroup --name $SiteName --query netFrameworkVersion --output tsv
+    if ($current -eq $Version) {
+        Write-Host ("   ->> {0} runtime stack already {1}" -f $SiteName, $Version)
+        return $false
+    }
+    Write-Host ("   ->> {0} runtime stack {1} -> {2}" -f $SiteName, $current, $Version)
+    az webapp config set --resource-group $ResourceGroup --name $SiteName --net-framework-version $Version --output none
+    if ($LASTEXITCODE -ne 0) { Throw "Failed to set runtime stack on $SiteName." }
+    return $true
+}
+
+Function Wait-ForScmSite {
+    Param([string]$SiteName, [int]$TimeoutSeconds = 180)
+    $scmUrl = "https://$SiteName.scm.azurewebsites.net/"
+    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+    Write-Host ("   ->> Waiting for Kudu on {0}" -f $SiteName)
+    Start-Sleep -Seconds 15
+    while ((Get-Date) -lt $deadline) {
+        try {
+            Invoke-WebRequest -Uri $scmUrl -UseBasicParsing -TimeoutSec 20 | Out-Null
+            return
+        } catch {
+            $resp = $_.Exception.Response
+            if ($resp -ne $null -and $resp.StatusCode) { return }   # 401/403 means Kudu is answering
+        }
+        Start-Sleep -Seconds 10
+    }
+    Write-Warning "Kudu for $SiteName did not respond within $TimeoutSeconds s; attempting deploy anyway."
+}
+
+Function Invoke-ZipDeploy {
+    Param([string]$ResourceGroup, [string]$SiteName, [string]$ZipPath, [string]$AzOutput = "json")
+    $maxAttempts = 3
+    for ($attempt = 1; $attempt -le $maxAttempts; $attempt++) {
+        az webapp deploy --resource-group $ResourceGroup --name $SiteName --src-path $ZipPath --type zip --output $AzOutput
+        if ($LASTEXITCODE -eq 0) { return }
+        Write-Warning ("az webapp deploy to {0} failed (attempt {1} of {2})." -f $SiteName, $attempt, $maxAttempts)
+        if ($attempt -lt $maxAttempts) { Wait-ForScmSite -SiteName $SiteName }
+    }
+    Throw "Deployment to $SiteName failed after $maxAttempts attempts."
+}
 
 # Define the message
 $message = @"
@@ -139,7 +196,8 @@ if ($isPEenv -ne 'Y' -and $isPEenv -ne 'y') {
 	Set-Content -Path ../src/AdminSite/appsettings.Development.json -value "{`"ConnectionStrings`": {`"DefaultConnection`":`"$ConnectionString`"}}"
 
 	Write-host "## STEP 1.3 START Generating migration script"
-	dotnet-ef migrations script `
+	dotnet tool restore
+	dotnet ef migrations script `
 		--idempotent `
 		--context SaaSKitContext `
 		--project ../src/DataAccess/DataAccess.csproj `
@@ -208,7 +266,8 @@ if ($isPEenv -ne 'Y' -and $isPEenv -ne 'y') {
 	Set-Content -Path ../src/AdminSite/appsettings.Development.json -value "{`"ConnectionStrings`": {`"DefaultConnection`":`"$ConnectionString`"}}"
 
 	Write-host "## STEP 1.3 START Generating migration script"
-	dotnet-ef migrations script `
+	dotnet tool restore
+	dotnet ef migrations script `
 		--idempotent `
 		--context SaaSKitContext `
 		--project ../src/DataAccess/DataAccess.csproj `
@@ -285,20 +344,16 @@ Write-host "## STEP 2.4 Compress packages."
 Compress-Archive -Path ../Publish/CustomerSite/* -DestinationPath ../Publish/CustomerSite.zip -Force
 Compress-Archive -Path ../Publish/AdminSite/* -DestinationPath ../Publish/AdminSite.zip -Force
 
+Write-host "## STEP 2.0 Ensuring App Service runtime stack is .NET 10 (must precede the zip deploy)"
+if (Set-DotnetRuntimeStack -ResourceGroup $ResourceGroupForDeployment -SiteName $WebAppNameAdmin)  { Wait-ForScmSite -SiteName $WebAppNameAdmin }
+if (Set-DotnetRuntimeStack -ResourceGroup $ResourceGroupForDeployment -SiteName $WebAppNamePortal) { Wait-ForScmSite -SiteName $WebAppNamePortal }
+
 Write-host "## STEP 2.5 Deploying code to Admin Portal"
-az webapp deploy `
-	--resource-group $ResourceGroupForDeployment `
-	--name $WebAppNameAdmin `
-	--src-path "../Publish/AdminSite.zip" `
-	--type zip
+Invoke-ZipDeploy -ResourceGroup $ResourceGroupForDeployment -SiteName $WebAppNameAdmin -ZipPath "../Publish/AdminSite.zip"
 Write-host "## Deployed code to Admin Portal"
 
 Write-host "## STEP 2.6 Deploying code to Customer Portal"
-az webapp deploy `
-	--resource-group $ResourceGroupForDeployment `
-	--name $WebAppNamePortal `
-	--src-path "../Publish/CustomerSite.zip"  `
-	--type zip
+Invoke-ZipDeploy -ResourceGroup $ResourceGroupForDeployment -SiteName $WebAppNamePortal -ZipPath "../Publish/CustomerSite.zip"
 Write-host "## Deployed code to Customer Portal"
 
 #endregion Deploy code
