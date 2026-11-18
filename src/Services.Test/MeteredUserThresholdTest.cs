@@ -63,7 +63,7 @@ public class MeteredUserThresholdTest
     [TestMethod]
     public void AllowlistedPlansActivateWithoutThreshold()
     {
-        foreach (var planId in new[] { "free-trial", "standard-monthly", "standard-annual" })
+        foreach (var planId in new[] { "free-trial", "standard-monthly", "standard-annual", "standard-annual-20upm" })
         {
             Assert.IsTrue(MeteredPlanGuard.IsPublicPlan(planId, DefaultAllowlist), $"{planId} should be public");
             Assert.IsFalse(MeteredPlanGuard.RequiresThreshold(planId, DefaultAllowlist), $"{planId} should not require N");

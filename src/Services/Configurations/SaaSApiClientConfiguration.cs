@@ -186,12 +186,14 @@ public class SaaSApiClientConfiguration
     /// plan and requires a metered user threshold (N) at activation -- so an out-of-date list
     /// fails safe (blocks activation) rather than billing a private customer with no threshold.
     /// </summary>
-    public const string PublicPlanIdsDefault = "free-trial,standard-monthly,standard-annual";
+    public const string PublicPlanIdsDefault = "free-trial,standard-monthly,standard-annual,standard-annual-20upm";
 
     /// <summary>
     /// Comma-separated allowlist of PUBLIC marketplace plan ids (exact match against Partner
-    /// Center, case-sensitive). Public plans carry no metered user threshold (N = 0 by design);
-    /// any other plan id is a private-offer plan and N is mandatory at activation.
+    /// Center, case-sensitive). Public plans carry no per-subscription metered user threshold;
+    /// any allowance they have (the 20 free users a month on standard-annual-20upm) belongs to
+    /// the plan and is netted by the RauMetering writer's PlanIncludedUsers setting, not here.
+    /// Any other plan id is a private-offer plan and N is mandatory at activation.
     /// </summary>
     public string PublicPlanIds { get; set; } = PublicPlanIdsDefault;
 }

@@ -31,7 +31,8 @@ usage event.
 
 1. **Paid plan.** `free-trial` is in `FreeTrialPlanIds` and is suppressed
    entirely (`SuppressedFreeTrial`). Subscribe on, or ChangePlan to,
-   `standard-monthly` or `standard-annual`.
+   `standard-monthly` or `standard-annual-20upm` (`standard-annual` is closed
+   to new purchases).
 2. **TenantRegions row populated** in the regional MDB. The writer only sees
    rows where all three hold:
    ```sql
@@ -48,14 +49,19 @@ usage event.
 5. **Subscription is `Subscribed`** on Microsoft's side. Usage for
    `PendingFulfillmentStart` or `Unsubscribed` is rejected.
 6. Public plans need no `MeteredUserThreshold`. Only private-offer plans do.
+7. **More users than the plan includes.** `standard-annual-20upm` nets 20
+   users off every monthly emission (`PlanIncludedUsers`), so 20 or fewer
+   produces a terminal `zero` row with `ThresholdApplied = 20` and nothing is
+   submitted. Test with at least 21.
 
 Configured ids (authority is `RauMeteringWriter/local.settings.json`):
 
 | Setting | Value |
 |---|---|
 | `MeteringDimensionId` | `notified_users` |
-| `PublicPlanIds` | `free-trial,standard-monthly,standard-annual` |
+| `PublicPlanIds` | `free-trial,standard-monthly,standard-annual,standard-annual-20upm` |
 | `FreeTrialPlanIds` | `free-trial` |
+| `PlanIncludedUsers` | `standard-annual-20upm=20` |
 
 ## 3. Ways to test sooner
 

@@ -9,8 +9,10 @@ namespace Marketplace.SaaS.Accelerator.Services.Utilities;
 ///
 /// Public plans are identified by the configured allowlist
 /// (<see cref="Configurations.SaaSApiClientConfiguration.PublicPlanIds"/>) and carry no
-/// threshold -- N = 0 by design, Partner Center holds "quantity included in base" = 0 on every
-/// plan. Any plan id NOT on the allowlist is a private-offer plan: usage is emitted against the
+/// per-subscription threshold: nothing is captured at activation. A public plan's included
+/// allowance, where it has one (20 free users a month on standard-annual-20upm), is a property
+/// of the plan and is netted by the RauMetering writer (its PlanIncludedUsers setting).
+/// Any plan id NOT on the allowlist is a private-offer plan: usage is emitted against the
 /// private plan's own id, and its negotiated N MUST be captured at activation. Absent N on an
 /// Enterprise customer means metered billing emits the full headcount instead of the excess --
 /// an over-bill of orders of magnitude -- so activation is blocked rather than defaulting to 0.
