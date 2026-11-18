@@ -1,0 +1,1 @@
+{"rules":[{"enabled":true,"name":"delete-bacpacs-60d","type":"Lifecycle","definition":{"actions":{"baseBlob":{"delete":{"daysAfterModificationGreaterThan":60}}},"filters":{"blobTypes":["blockBlob"],"prefixMatch":["bacpacs/"]}}}]}
