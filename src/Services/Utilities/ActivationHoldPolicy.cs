@@ -81,7 +81,9 @@ public static class ActivationHoldPolicy
                 "This tenant already runs Read and Understood under ZoHo billing. Do NOT activate until the "
                     + "ZoHo -> Marketplace migration pre-checks are done: agree the site inventory and the residual ZoHo "
                     + "credit with the customer, and for enterprise-private set TenantRegions.MeteredUserThreshold in every "
-                    + "regional master. After activation, cancel ALL of the customer's ZoHo subscriptions the same day. "
+                    + "regional master. After activation, cancel ALL of the customer's ZoHo subscriptions as soon as TenantRegions "
+                    + "shows MarketplaceSaaS for the tenant (the daily region reconcile, the day after Setup saves the region), "
+                    + "not before: until then the tenant still runs as ZoHo. "
                     + "Runbook: Marketplace-Migration-ZoHo-PrivateOffer-Runbook.md.",
                 "Your organisation already uses Read and Understood under a direct (non-Marketplace) subscription. "
                     + "So that you are not billed twice, the publisher will contact you to agree the move (which sites to carry "

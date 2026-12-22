@@ -107,7 +107,13 @@ public class TermsStepViewModel
 
 public class RegionPickerViewModel
 {
-    /// <summary>"detected" | "picker" | "fallback" | "saved"</summary>
+    /// <summary>
+    /// Existing ZoHo customer whose region Function1 could not confirm: no picker is offered, because
+    /// the region is fixed by where the tenant's data already lives.
+    /// </summary>
+    public const string ExistingRegionUnconfirmedMode = "existing-unconfirmed";
+
+    /// <summary>"detected" | "picker" | "fallback" | "saved" | <see cref="ExistingRegionUnconfirmedMode"/></summary>
     public string Mode { get; set; }
     public string SelectedRegion { get; set; }
     public string SelectedRegionFriendly { get; set; }

@@ -97,7 +97,9 @@ public static class ActivationHoldEmail
         var isActive = subscriptionStatus == SubscriptionStatusEnumExtension.Subscribed.ToString();
         var action = isActive
             ? "This subscription is already active, so the customer is now billed by both ZoHo and Microsoft. "
-              + "Cancel ALL of the customer's ZoHo subscriptions today, then agree the site inventory and any residual ZoHo credit with them."
+              + "Agree the site inventory and any residual ZoHo credit with them, and cancel ALL of their ZoHo subscriptions as soon as "
+              + "TenantRegions shows MarketplaceSaaS for the tenant (the daily region reconcile, the day after Setup saves the region), "
+              + "not before: until then the tenant still runs as ZoHo."
             : "This subscription is not active yet and is now held for you. Do NOT activate it until the ZoHo -> Marketplace "
               + "migration pre-checks are done: agree the site inventory and the residual ZoHo credit with the customer, and for "
               + "enterprise-private set TenantRegions.MeteredUserThreshold in every regional master.";

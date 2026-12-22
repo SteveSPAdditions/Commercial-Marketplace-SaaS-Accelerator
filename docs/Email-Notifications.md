@@ -121,7 +121,8 @@ This email does **not** go through `NotificationStatusHandler`:
 - **Subject:** `Existing ZoHo customer detected after purchase: <subscription name> [Existing ZoHo customer]`.
 - **Body:** subscription id, status, tenant and Read and Understood region, then what to do. If
   the subscription is already `Subscribed`: the customer is now billed by both ZoHo and Microsoft,
-  cancel all their ZoHo subscriptions today. Otherwise: it is now held, do not activate until the
+  cancel all their ZoHo subscriptions as soon as `TenantRegions` shows MarketplaceSaaS (the daily
+  region reconcile, the day after Setup saves the region). Otherwise: it is now held, do not activate until the
   migration pre-checks are done. Both name the migration runbook.
 - **Once only:** sent only when the flag is newly set, so reloading Setup does not resend. A send
   failure is logged and does not break the Setup page.

@@ -40,6 +40,13 @@
         {
             <p class="setup-step__meta">Loading region information&hellip;</p>
         }
+        else if (picker.Mode == Marketplace.SaaS.Accelerator.CustomerSite.Models.RegionPickerViewModel.ExistingRegionUnconfirmedMode)
+        {
+            <p class="setup-step__hint setup-step__hint--warn">
+                <i class="fa fa-exclamation-triangle"></i>
+                @Marketplace.SaaS.Accelerator.CustomerSite.Controllers.SetupController.ExistingRegionUnconfirmedMessage
+            </p>
+        }
         else if (picker.Mode == "saved")
         {
             <p class="setup-step__meta">

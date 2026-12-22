@@ -106,6 +106,11 @@ public class SetupController : BaseController
     /// out -- either one leads R&U to switch the tenant to Marketplace -- until the publisher has
     /// activated it after the migration pre-checks.
     /// </summary>
+    /// <summary>Shown to an existing ZoHo customer whose region could not be confirmed.</summary>
+    internal const string ExistingRegionUnconfirmedMessage =
+        "Your organisation already has a Read and Understood region, which this subscription keeps, so it can't be chosen here. "
+        + "We couldn't confirm it just now. Please reload this page in a few minutes; if this keeps happening, contact support.";
+
     private static bool IsAwaitingPublisherActivation(string subscriptionStatus)
         => subscriptionStatus == SubscriptionStatusEnumExtension.PendingFulfillmentStart.ToString()
            || subscriptionStatus == SubscriptionStatusEnumExtension.PendingActivation.ToString()
@@ -372,6 +377,22 @@ public class SetupController : BaseController
                             $"Auto-complete of detected region '{lookup.AzRegion}' failed for {subscriptionId}: {ex.Message}"));
                     }
                 }
+            }
+            else if (consent?.AzureRegion == null && vm.ExistingZoHoCustomer)
+            {
+                // An existing ZoHo customer already has a region: its data lives in that region's
+                // database, and moving region is a separate manual database move. A hand-picked
+                // region would fan out at once, flip the tenant to Marketplace and overwrite its
+                // AzureRegion in every master. So never offer the picker -- the lookup has failed
+                // (or the TenantRegions row has no region); ask the customer to come back later.
+                vm.Step2 = StepState.NotStarted;
+                vm.RegionPicker = new RegionPickerViewModel
+                {
+                    Mode = RegionPickerViewModel.ExistingRegionUnconfirmedMode,
+                    ErrorMessage = lookup.Error,
+                };
+                this.logger.Error(HttpUtility.HtmlEncode(
+                    $"Existing ZoHo customer {subscriptionId} (tenant {tenantId}): region not confirmed by Function1 (AzRegion '{lookup.AzRegion}', fallback {lookup.IsFallback}); region picker withheld. {lookup.Error}"));
             }
             else if (consent?.AzureRegion == null)
             {
@@ -703,6 +724,18 @@ public class SetupController : BaseController
         if (subscription.ZoHoMigrationDetectedUtc.HasValue && IsAwaitingPublisherActivation(subscription.SubscriptionStatus))
         {
             this.TempData["FlashMessage"] = "This subscription is waiting for the publisher to activate it. You can choose the region once it is active.";
+            this.TempData["FlashIsError"] = true;
+            return this.RedirectToAction(nameof(Index), new { subscriptionId });
+        }
+
+        // An existing ZoHo customer keeps the region its data already lives in. Setup saves the
+        // detected region itself (no fan-out; R&U's daily reconcile then switches the tenant); a
+        // posted region would fan out at once and could re-home the tenant away from its database.
+        if (subscription.ZoHoMigrationDetectedUtc.HasValue)
+        {
+            this.logger.Warn(HttpUtility.HtmlEncode(
+                $"Region POST refused for existing ZoHo customer {subscriptionId} (posted '{azureRegion}')."));
+            this.TempData["FlashMessage"] = ExistingRegionUnconfirmedMessage;
             this.TempData["FlashIsError"] = true;
             return this.RedirectToAction(nameof(Index), new { subscriptionId });
         }
