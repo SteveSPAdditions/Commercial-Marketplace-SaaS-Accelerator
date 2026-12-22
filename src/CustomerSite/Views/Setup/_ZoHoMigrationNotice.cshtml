@@ -1,0 +1,43 @@
+@model Marketplace.SaaS.Accelerator.CustomerSite.Models.SetupViewModel
+@*
+    Shown when the tenant already ran Read and Understood under a direct (ZoHo) subscription. Each
+    site moves across only when it is enrolled here (granted access) AND the Read and Understood app
+    is then opened on it -- that first open converts the site's subscription record (R&U
+    InitialiseSaasTenant). Once the tenant has switched to Marketplace, R&U skips every site that has
+    not been granted access. So the customer must be told to do both, for every site they keep.
+    Deliberately makes no promise that sites convert automatically, and none about refunds.
+*@
+<div class="setup-migration-notice" role="note">
+    <p class="setup-migration-notice__title">
+        <i class="fa fa-exchange" aria-hidden="true"></i>
+        Moving from your existing Read and Understood subscription
+    </p>
+    @if (Model.AwaitingPublisherActivation)
+    {
+        <p>
+            <strong>This subscription is waiting for the publisher to activate it.</strong> The publisher
+            will contact you first to agree the move. Setup continues once it is active.
+        </p>
+    }
+    <p>
+        Your organisation already uses Read and Understood under a direct (non-Marketplace)
+        subscription, which this Marketplace subscription replaces. Each site moves across separately:
+    </p>
+    <ol>
+        <li>
+            In <strong>SharePoint sites</strong> below, add every site you want to keep using
+            Read and Understood on, and grant access to each one.
+        </li>
+        <li>
+            Wait a few minutes after granting access, then open the Read and Understood app on each of
+            those sites once. That first open moves the site onto this subscription.
+        </li>
+    </ol>
+    <p>
+        Once setup is under way, Read and Understood pauses on any site that has not been added and
+        granted access here (no reminders or acknowledgement tracking). After your direct subscription is
+        cancelled, a site that has been granted access but not yet opened is also paused until it is
+        opened. We cancel your direct subscription for you and will contact you about any remaining
+        value on it.
+    </p>
+</div>

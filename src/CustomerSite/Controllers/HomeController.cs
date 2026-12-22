@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Web;
 using Marketplace.SaaS.Accelerator.DataAccess.Contracts;
@@ -92,7 +93,9 @@ public class HomeController : BaseController
 
     private readonly ISubscriptionStatusHandler unsubscribeStatusHandlers;
 
-    private readonly ISubscriptionStatusHandler notificationStatusHandlers;
+    private readonly NotificationStatusHandler notificationStatusHandlers;
+
+    private readonly IAzureRegionService azureRegionService;
 
     private readonly ApplicationConfigService applicationConfigService;
 
@@ -155,9 +158,11 @@ public class HomeController : BaseController
         SaaSApiClientConfiguration saaSApiClientConfiguration,
         ISetupStatusService setupStatusService,
         ISubscriptionSignalService subscriptionSignalService,
-        ISetupCarryOverService setupCarryOverService) : base(appVersionService)
+        ISetupCarryOverService setupCarryOverService,
+        IAzureRegionService azureRegionService) : base(appVersionService)
     {
         this.saaSApiClientConfiguration = saaSApiClientConfiguration;
+        this.azureRegionService = azureRegionService;
         this.setupStatusService = setupStatusService;
         this.apiService = apiService;
         this.subscriptionRepository = subscriptionRepo;
@@ -291,6 +296,16 @@ public class HomeController : BaseController
 
                         var currentPlan = this.planRepository.GetById(newSubscription.PlanId);
                         var subscriptionData = await this.apiService.GetSubscriptionByIdAsync(newSubscription.SubscriptionId).ConfigureAwait(false);
+
+                        // Captured BEFORE the save below: Save() copies Marketplace's status over the
+                        // local one, and Marketplace still says PendingFulfillmentStart for a subscription
+                        // we parked in PendingActivation for the publisher. Without this, every return
+                        // visit by a held customer would re-park it and email the publisher again.
+                        var wasHeldForPublisher = string.Equals(
+                            this.subscriptionRepository.GetById(newSubscription.SubscriptionId, true)?.SubscriptionStatus,
+                            SubscriptionStatusEnumExtension.PendingActivation.ToString(),
+                            StringComparison.Ordinal);
+
                         var subscribeId = this.subscriptionService.AddOrUpdatePartnerSubscriptions(subscriptionData);
                         if (subscribeId > 0 && subscriptionData.SaasSubscriptionStatus == SubscriptionStatusEnum.PendingFulfillmentStart)
                         {
@@ -314,50 +329,49 @@ public class HomeController : BaseController
                         subscriptionExtension.IsAutomaticProvisioningSupported = Convert.ToBoolean(this.applicationConfigRepository.GetValueByName("IsAutomaticProvisioningSupported"));
                         subscriptionExtension.AcceptSubscriptionUpdates = Convert.ToBoolean(this.applicationConfigRepository.GetValueByName("AcceptSubscriptionUpdates"));
 
+                        // Existing-ZoHo-customer detection, BEFORE anything can activate. Runs for every
+                        // subscription still awaiting fulfillment (auto-provisioning on or off) so the
+                        // flag is in place for the hold below, the Activate button and the Setup banner.
+                        if (subscriptionExtension.SubscriptionStatus == SubscriptionStatusEnumExtension.PendingFulfillmentStart)
+                        {
+                            await this.DetectExistingZoHoCustomerAsync(newSubscription.SubscriptionId, subscriptionData.Purchaser?.TenantId).ConfigureAwait(false);
+                        }
+
                         // Self-service auto-activation: when the freshly-resolved subscription still
                         // needs fulfillment and the offer supports automatic provisioning, activate it
                         // on entry (no manual Activate click) and route the customer straight to Setup.
                         // Already-active subscriptions fall through to the subscriptions-list redirect below.
                         //
-                        // PUBLIC plans only: a private-offer plan (not on the PublicPlanIds allowlist)
-                        // must go through manual activation in the admin portal, where the metered user
-                        // threshold (N) is captured and activation is blocked without it. Auto-activating
-                        // a private plan would bypass that gate and bill the full headcount with no
-                        // threshold, so private plans deliberately fall through and stay
-                        // PendingFulfillmentStart until the publisher activates them.
+                        // Unless ActivationHoldPolicy holds it for the publisher: an existing ZoHo
+                        // customer (migration runbook first), a private-offer plan (the admin portal
+                        // captures the metered user threshold N -- auto-activating would bill the full
+                        // headcount with no threshold) or a repeat free trial. A held subscription is
+                        // parked in PendingActivation (which also hides the customer's Activate button)
+                        // and the publisher is emailed WITH the reason.
                         if (subscriptionExtension.SubscriptionStatus == SubscriptionStatusEnumExtension.PendingFulfillmentStart
-                            && subscriptionExtension.IsAutomaticProvisioningSupported
-                            && MeteredPlanGuard.IsPublicPlan(subscriptionExtension.PlanId, this.saaSApiClientConfiguration?.PublicPlanIds))
+                            && subscriptionExtension.IsAutomaticProvisioningSupported)
                         {
-                            // Repeat-free-trial gate: a purchaser who has already had a free
-                            // trial and comes back with a fresh isFreeTrial subscription stays
-                            // PendingFulfillmentStart for manual publisher activation.
-                            if (this.IsRepeatFreeTrial(subscriptionData))
-                            {
-                                this.logger.Info(HttpUtility.HtmlEncode($"Blocking auto-activation of repeat free trial. SubscriptionId: {newSubscription.SubscriptionId}, PurchaserTenantId: {subscriptionData.Purchaser?.TenantId}"));
-                                await this.applicationLogService.AddApplicationLog($"Auto-activation blocked for repeat free trial {newSubscription.SubscriptionId} (purchaser tenant {subscriptionData.Purchaser?.TenantId}). Awaiting manual publisher activation.").ConfigureAwait(false);
-                                try
-                                {
-                                    // Same route as the legacy manual flow: park the subscription in
-                                    // PendingActivation and let the notification handler email the
-                                    // publisher (IsEmailEnabledForPendingActivation). Best-effort --
-                                    // the customer's landing must survive notification failures.
-                                    this.pendingFulfillmentStatusHandlers.Process(newSubscription.SubscriptionId);
-                                    this.notificationStatusHandlers.Process(newSubscription.SubscriptionId);
-                                }
-                                catch (Exception notifyEx)
-                                {
-                                    this.logger.Error($"Repeat-free-trial hold notifications failed for subscription {newSubscription.SubscriptionId} (non-fatal): {notifyEx.Message}", notifyEx);
-                                }
-
-                                this.TempData["ErrorMsg"] = "Your free trial requires publisher approval because a previous subscription from your organization was found. The publisher has been notified and will activate it shortly.";
-                            }
-                            else
+                            var hold = this.EvaluateActivationHold(newSubscription.SubscriptionId, subscriptionExtension.PlanId, subscriptionData);
+                            if (!hold.IsHeld)
                             {
                                 return await this.AutoActivateSubscriptionAsync(
                                     newSubscription.SubscriptionId,
                                     currentUserId,
                                     subscriptionExtension.SubscriptionParameters);
+                            }
+
+                            if (wasHeldForPublisher)
+                            {
+                                // Already parked on an earlier visit and the publisher already told:
+                                // restore the hold the save above reverted, and just remind the customer.
+                                this.subscriptionRepository.UpdateStatusForSubscription(
+                                    newSubscription.SubscriptionId, SubscriptionStatusEnumExtension.PendingActivation.ToString(), true);
+                                this.TempData["FlashMessage"] = hold.CustomerMessage;
+                                this.TempData["FlashIsError"] = false;
+                            }
+                            else
+                            {
+                                await this.HoldForPublisherAsync(newSubscription.SubscriptionId, subscriptionData.Purchaser?.TenantId, hold).ConfigureAwait(false);
                             }
                         }
                     }
@@ -451,6 +465,114 @@ public class HomeController : BaseController
         }
 
         return this.RedirectToAction(nameof(this.Subscriptions));
+    }
+
+    /// <summary>
+    /// Overall budget for the ZoHo check. The region service tries each regional Function1 in turn
+    /// (15 s HttpClient timeout each) and moves on past a slow or failing region.
+    /// </summary>
+    private static readonly TimeSpan ZoHoDetectionBudget = TimeSpan.FromSeconds(30);
+
+    /// <summary>
+    /// Asks Function1 whether the purchaser tenant already runs Read and Understood under ZoHo
+    /// billing and, if so, records it on the subscription (set-once) so the hold, the Activate button
+    /// and the Setup banner all see it -- including after Setup's region step has flipped the
+    /// tenant's provider to MarketplaceSaaS and the lookup can no longer tell. Fails OPEN: a lookup
+    /// that errors or times out is logged and treated as "not detected" rather than blocking the
+    /// customer's landing (Setup re-checks while the provider is still ZoHo).
+    /// </summary>
+    /// <param name="subscriptionId">The subscription identifier.</param>
+    /// <param name="purchaserTenantId">The purchaser tenant id (the tenant Setup provisions).</param>
+    private async Task DetectExistingZoHoCustomerAsync(Guid subscriptionId, Guid? purchaserTenantId)
+    {
+        if (purchaserTenantId is not Guid tenantId || tenantId == Guid.Empty)
+        {
+            this.logger.Warn(HttpUtility.HtmlEncode($"ZoHo customer check skipped for subscription {subscriptionId}: no purchaser tenant id."));
+            return;
+        }
+
+        if (this.subscriptionRepository.GetById(subscriptionId, true)?.ZoHoMigrationDetectedUtc.HasValue == true)
+        {
+            return; // Set-once: already known, no need for another region lookup.
+        }
+
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(this.HttpContext?.RequestAborted ?? CancellationToken.None);
+        budget.CancelAfter(ZoHoDetectionBudget);
+        try
+        {
+            var lookup = await this.azureRegionService.GetTenantRegionAsync(tenantId, budget.Token).ConfigureAwait(false);
+            if (!ZoHoTenantGuard.IsExistingZoHoCustomer(lookup))
+            {
+                if (lookup?.IsFallback == true)
+                {
+                    this.logger.Warn(HttpUtility.HtmlEncode(
+                        $"ZoHo customer check could not run for subscription {subscriptionId} (tenant {tenantId}): {lookup.Error}. Treated as not detected."));
+                }
+
+                return;
+            }
+
+            if (this.subscriptionRepository.MarkZoHoMigrationDetected(subscriptionId, DateTime.UtcNow))
+            {
+                this.logger.Warn(HttpUtility.HtmlEncode(
+                    $"Existing ZoHo customer detected: subscription {subscriptionId}, tenant {tenantId}, R&U region {lookup.AzRegion}."));
+                await this.applicationLogService.AddApplicationLog(
+                    $"Subscription {subscriptionId}: purchaser tenant {tenantId} is an existing ZoHo-billed Read and Understood customer (region {lookup.AzRegion}). Follow the ZoHo -> Marketplace migration runbook before activating.").ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException) when (this.HttpContext?.RequestAborted.IsCancellationRequested == true)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            // Includes the budget timeout. Non-fatal: the landing must survive a slow or down AzRSvc.
+            this.logger.Error($"ZoHo customer check failed for subscription {subscriptionId} (tenant {tenantId}); treated as not detected: {ex.Message}", ex);
+        }
+    }
+
+    /// <summary>
+    /// Decides whether self-service activation is held for the publisher (see <see cref="ActivationHoldPolicy"/>).
+    /// Shared by portal-entry auto-activation and the customer's Activate button.
+    /// </summary>
+    /// <param name="subscriptionId">The subscription identifier.</param>
+    /// <param name="planId">The plan id.</param>
+    /// <param name="trialCheckSubscription">The subscription with purchaser and trial flag populated, for the repeat-trial check.</param>
+    private ActivationHold EvaluateActivationHold(Guid subscriptionId, string planId, SubscriptionResult trialCheckSubscription)
+    {
+        var existingZoHoCustomer = this.subscriptionRepository.GetById(subscriptionId, true)?.ZoHoMigrationDetectedUtc.HasValue == true;
+        return ActivationHoldPolicy.Evaluate(
+            existingZoHoCustomer,
+            MeteredPlanGuard.IsPublicPlan(planId, this.saaSApiClientConfiguration?.PublicPlanIds),
+            planId,
+            this.IsRepeatFreeTrial(trialCheckSubscription));
+    }
+
+    /// <summary>
+    /// Parks a held subscription in PendingActivation for the publisher, emails the publisher with
+    /// the hold reason (always, regardless of IsEmailEnabledForPendingActivation) and tells the customer.
+    /// Notification is best-effort: the customer's landing must survive notification failures.
+    /// </summary>
+    /// <param name="subscriptionId">The subscription identifier.</param>
+    /// <param name="purchaserTenantId">The purchaser tenant id (for the log).</param>
+    /// <param name="hold">The activation hold.</param>
+    private async Task HoldForPublisherAsync(Guid subscriptionId, Guid? purchaserTenantId, ActivationHold hold)
+    {
+        this.logger.Info(HttpUtility.HtmlEncode($"Holding subscription {subscriptionId} for manual publisher activation ({hold.Kind}). PurchaserTenantId: {purchaserTenantId}"));
+        await this.applicationLogService.AddApplicationLog(
+            $"Auto-activation held for subscription {subscriptionId} (purchaser tenant {purchaserTenantId}): {hold.Kind}. {hold.PublisherReason}").ConfigureAwait(false);
+        try
+        {
+            this.pendingFulfillmentStatusHandlers.Process(subscriptionId);
+            this.notificationStatusHandlers.Process(subscriptionId, hold);
+        }
+        catch (Exception notifyEx)
+        {
+            this.logger.Error($"Activation-hold notifications failed for subscription {subscriptionId} (non-fatal): {notifyEx.Message}", notifyEx);
+        }
+
+        this.TempData["FlashMessage"] = hold.CustomerMessage;
+        this.TempData["FlashIsError"] = false;
     }
 
     /// <summary>
@@ -778,6 +900,7 @@ public class HomeController : BaseController
                 var userDetails = this.userRepository.GetPartnerDetailFromEmail(this.CurrentUserEmailAddress);
 
                 var selfServiceActivated = false;
+                var activationHold = ActivationHold.None;
                 if (subscriptionId != default)
                 {
                     this.logger.Info("GetPartnerSubscription");
@@ -805,15 +928,21 @@ public class HomeController : BaseController
                                 }
                             }
 
-                            // Self-service activation only for public plans that are not repeat
-                            // free trials -- the same gates as the portal-entry auto-activation.
-                            // Private plans must not bypass the AdminSite metered-threshold gate,
-                            // and repeat trials wait for manual publisher activation; both fall to
-                            // the else branch, which parks the subscription in PendingActivation
-                            // for the publisher (and emails them when configured).
+                            // Self-service activation only when ActivationHoldPolicy doesn't hold it --
+                            // the same decision as the portal-entry auto-activation. Existing ZoHo
+                            // customers, private plans (AdminSite metered-threshold gate) and repeat
+                            // trials fall to the else branch, which parks the subscription in
+                            // PendingActivation for the publisher and emails them with the reason.
+                            // Normally the landing already ran this; repeat it here in case that landing
+                            // was cut short before the check (set-once, so a no-op when already flagged).
+                            if (oldValue.SubscriptionStatus == SubscriptionStatusEnumExtension.PendingFulfillmentStart)
+                            {
+                                await this.DetectExistingZoHoCustomerAsync(subscriptionId, oldValue.Purchaser?.TenantId).ConfigureAwait(false);
+                            }
+
+                            activationHold = this.EvaluateActivationHold(subscriptionId, oldValue.PlanId, oldValue);
                             selfServiceActivated = Convert.ToBoolean(this.applicationConfigRepository.GetValueByName("IsAutomaticProvisioningSupported"))
-                                && MeteredPlanGuard.IsPublicPlan(oldValue.PlanId, this.saaSApiClientConfiguration?.PublicPlanIds)
-                                && !this.IsRepeatFreeTrial(oldValue);
+                                && !activationHold.IsHeld;
                             if (selfServiceActivated)
                             {
                                 this.logger.Info(HttpUtility.HtmlEncode($"UpdateStateOfSubscription PendingActivation: SubscriptionId: {subscriptionId} "));
@@ -871,7 +1000,7 @@ public class HomeController : BaseController
                     }
                 }
 
-                this.notificationStatusHandlers.Process(subscriptionId);
+                this.notificationStatusHandlers.Process(subscriptionId, selfServiceActivated ? null : activationHold);
 
                 if (operation == "Activate"
                     && selfServiceActivated
@@ -882,10 +1011,11 @@ public class HomeController : BaseController
 
                 if (operation == "Activate" && !selfServiceActivated)
                 {
-                    // Parked in PendingActivation for the publisher (private plan or repeat free
-                    // trial) -- tell the customer instead of dropping them on a Setup wizard for a
-                    // subscription that is not active yet.
-                    this.TempData["ErrorMsg"] = "Your subscription requires publisher approval before it can be activated. The publisher has been notified and will activate it shortly.";
+                    // Parked in PendingActivation for the publisher (existing ZoHo customer, private
+                    // plan, repeat free trial, or auto-provisioning off) -- tell the customer instead
+                    // of dropping them on a Setup wizard for a subscription that is not active yet.
+                    this.TempData["FlashMessage"] = activationHold.IsHeld ? activationHold.CustomerMessage : ActivationHoldPolicy.GenericCustomerMessage;
+                    this.TempData["FlashIsError"] = false;
                     return this.RedirectToAction(nameof(this.Subscriptions));
                 }
 

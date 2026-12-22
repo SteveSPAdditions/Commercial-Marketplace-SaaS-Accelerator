@@ -32,6 +32,12 @@ public partial class Subscriptions
     public DateTime? EndDate { get; set; }
     public bool? IsFreeTrial { get; set; }
 
+    // When the purchaser tenant was first seen as an existing ZoHo-billed Read and Understood
+    // customer (Function1: real region + provider ZoHoBilling). Set once, never cleared: Setup's
+    // region step later flips the tenant's provider to MarketplaceSaaS, after which the lookup can
+    // no longer tell -- but the migration banner must stay. NULL = not detected.
+    public DateTime? ZoHoMigrationDetectedUtc { get; set; }
+
 
     public virtual Users User { get; set; }
     public virtual ICollection<MeteredAuditLogs> MeteredAuditLogs { get; set; }

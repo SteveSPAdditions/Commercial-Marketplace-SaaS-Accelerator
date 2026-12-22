@@ -29,6 +29,15 @@
         }
         else
         {
+            @if (Model.ShowZoHoMigrationNotice)
+            {
+                <p class="setup-step__meta setup-migration-reminder">
+                    <i class="fa fa-exclamation-circle" aria-hidden="true"></i>
+                    Add every site you want to keep using Read and Understood on and grant access. Wait a
+                    few minutes, then open the Read and Understood app once on each site to move it onto
+                    this subscription.
+                </p>
+            }
             <form method="post" action="/Setup/@Model.AmpSubscriptionId/AddSite" class="setup-add-site">
                 @Html.AntiForgeryToken()
                 <div class="setup-input-row">

@@ -4,6 +4,7 @@ using Marketplace.SaaS.Accelerator.Services.Contracts;
 using Marketplace.SaaS.Accelerator.Services.Helpers;
 using Marketplace.SaaS.Accelerator.Services.Models;
 using Marketplace.SaaS.Accelerator.Services.Services;
+using Marketplace.SaaS.Accelerator.Services.Utilities;
 using Microsoft.Extensions.Logging;
 
 namespace Marketplace.SaaS.Accelerator.Services.StatusHandlers;
@@ -132,6 +133,18 @@ public class NotificationStatusHandler : AbstractSubscriptionStatusHandler
     /// <param name="subscriptionID">The subscription identifier.</param>
     public override void Process(Guid subscriptionID)
     {
+        this.Process(subscriptionID, null);
+    }
+
+    /// <summary>
+    /// Processes the specified subscription identifier, adding the reason a subscription is held for
+    /// manual activation to the PUBLISHER's pending-activation email. The customer copy
+    /// (CopyToCustomer) is sent without it -- the reason carries internal instructions.
+    /// </summary>
+    /// <param name="subscriptionID">The subscription identifier.</param>
+    /// <param name="hold">Why the subscription is held; null or <see cref="ActivationHold.None"/> for none.</param>
+    public void Process(Guid subscriptionID, ActivationHold hold)
+    {
         this.logger?.LogInformation("ResourceDeploymentStatusHandler Process...");
         this.logger?.LogInformation("Get SubscriptionById");
         var subscription = this.GetSubscriptionById(subscriptionID);
@@ -158,8 +171,13 @@ public class NotificationStatusHandler : AbstractSubscriptionStatusHandler
         bool isEmailEnabledForPendingActivation = Convert.ToBoolean(this.applicationConfigRepository.GetValueByName("IsEmailEnabledForPendingActivation"));
         bool isEmailEnabledForSubscriptionActivation = Convert.ToBoolean(this.applicationConfigRepository.GetValueByName("IsEmailEnabledForSubscriptionActivation"));
 
+        // A subscription HELD for the publisher (existing ZoHo customer / private plan / repeat trial)
+        // is always mailed, whatever IsEmailEnabledForPendingActivation says: the customer is told
+        // "the publisher has been notified", and a missed ZoHo hold means double billing.
+        var isHeldForPublisher = hold?.IsHeld == true;
+
         bool triggerEmail = false;
-        if (planEventName == "Activate" && isEmailEnabledForPendingActivation && subscription.SubscriptionStatus == SubscriptionStatusEnumExtension.PendingActivation.ToString())
+        if (planEventName == "Activate" && (isEmailEnabledForPendingActivation || isHeldForPublisher) && subscription.SubscriptionStatus == SubscriptionStatusEnumExtension.PendingActivation.ToString())
         {
             triggerEmail = true;
         }else if (planEventName == "Activate" && isEmailEnabledForSubscriptionActivation && subscription.SubscriptionStatus != SubscriptionStatusEnumExtension.PendingActivation.ToString())
@@ -173,7 +191,11 @@ public class NotificationStatusHandler : AbstractSubscriptionStatusHandler
         if (triggerEmail)
         {
             var emailContent = this.emailHelper.PrepareEmailContent(subscriptionID, planDetails.PlanGuid, processStatus, planEventName, subscription.SubscriptionStatus);
-            this.emailService.SendEmail(emailContent);
+
+            // The hold reason only belongs on the pending-activation mail: by any other status the
+            // hold has been resolved (activated / failed) and the reason would be stale.
+            var isPendingActivation = subscription.SubscriptionStatus == SubscriptionStatusEnumExtension.PendingActivation.ToString();
+            this.emailService.SendEmail(isPendingActivation ? ActivationHoldEmail.ForPublisher(emailContent, hold) : emailContent);
 
             if (emailContent.CopyToCustomer && !string.IsNullOrEmpty(userdetails.EmailAddress))
             {

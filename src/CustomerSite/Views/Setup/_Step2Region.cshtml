@@ -34,7 +34,7 @@
 
         @if (Model.Step2 == Marketplace.SaaS.Accelerator.CustomerSite.Models.StepState.Locked)
         {
-            <p class="setup-step__meta">Available after you accept the terms.</p>
+            <p class="setup-step__meta">@(Model.AwaitingPublisherActivation ? "Available once the publisher has activated this subscription." : "Available after you accept the terms.")</p>
         }
         else if (picker == null)
         {

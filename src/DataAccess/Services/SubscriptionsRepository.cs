@@ -130,6 +130,30 @@ public class SubscriptionsRepository : ISubscriptionsRepository
     }
 
     /// <summary>
+    /// Records that the subscription's purchaser tenant is an existing ZoHo-billed customer (set-once).
+    /// </summary>
+    /// <param name="subscriptionId">The subscription identifier.</param>
+    /// <param name="detectedUtc">When the detection happened (UTC).</param>
+    /// <returns><c>true</c> when the flag was newly set.</returns>
+    public bool MarkZoHoMigrationDetected(Guid subscriptionId, DateTime detectedUtc)
+    {
+        var existingSubscription = this.context.Subscriptions.Where(s => s.AmpsubscriptionId == subscriptionId).FirstOrDefault();
+        if (existingSubscription == null || existingSubscription.ZoHoMigrationDetectedUtc.HasValue)
+        {
+            return false;
+        }
+
+        // Deliberately NO context.Subscriptions.Update(...): that marks EVERY column modified, and the
+        // tracked instance here may have been loaded earlier in the request (before a slow region
+        // lookup), so it would write stale Status/Plan/Quantity over a concurrent webhook's update.
+        // Change tracking alone writes just the two columns set below.
+        existingSubscription.ZoHoMigrationDetectedUtc = detectedUtc;
+        existingSubscription.ModifyDate = DateTime.Now;
+        this.context.SaveChanges();
+        return true;
+    }
+
+    /// <summary>
     /// Updates the Quantity for subscription.
     /// </summary>
     /// <param name="subscriptionId">The subscription identifier.</param>

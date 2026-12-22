@@ -22,6 +22,14 @@ public class TenantRegionInfo
 
     /// <summary>True when this result came from the configured fallback list, not Function1.</summary>
     public bool IsFallback { get; set; }
+
+    /// <summary>
+    /// The tenant's Read and Understood billing provider as Function1 reports it ("ZoHoBilling" or
+    /// "MarketplaceSaaS"). Only meaningful when <see cref="AzRegion"/> identifies the tenant:
+    /// Function1 answers its DEFAULT provider (ZoHoBilling) when the tenant has no TenantRegions
+    /// row, so on its own this does not mean the tenant is a ZoHo customer. See ZoHoTenantGuard.
+    /// </summary>
+    public string SubscriptionProvider { get; set; }
 }
 
 /// <summary>A single region selector entry: {key, text}.</summary>

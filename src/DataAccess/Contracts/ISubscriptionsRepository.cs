@@ -73,6 +73,15 @@ public interface ISubscriptionsRepository : IDisposable, IBaseRepository<Subscri
     void UpdateTermForSubscription(Guid subscriptionId, string term, DateTime? startDate, DateTime? endDate);
 
     /// <summary>
+    /// Records that the subscription's purchaser tenant is an existing ZoHo-billed customer. Set-once:
+    /// a row that already carries a detection time keeps it. Only that column (and ModifyDate) is written.
+    /// </summary>
+    /// <param name="subscriptionId">The subscription identifier.</param>
+    /// <param name="detectedUtc">When the detection happened (UTC).</param>
+    /// <returns><c>true</c> when the flag was newly set; <c>false</c> when already set or the subscription is unknown.</returns>
+    bool MarkZoHoMigrationDetected(Guid subscriptionId, DateTime detectedUtc);
+
+    /// <summary>
     /// Gets the subscriptions parameters by identifier.
     /// </summary>
     /// <param name="subscriptionId">The subscription identifier.</param>

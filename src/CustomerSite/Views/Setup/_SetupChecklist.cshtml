@@ -14,6 +14,11 @@
     </div>
 }
 
+@if (Model.ShowZoHoMigrationNotice)
+{
+    @await Html.PartialAsync("_ZoHoMigrationNotice", Model)
+}
+
 <div class="setup-preamble">
     <p>
         Before Read & Understood can track acknowledgements for this subscription, a tenant

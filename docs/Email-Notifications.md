@@ -47,9 +47,9 @@ IEmailService.SendEmail  →  SMTPEmailService  →  SmtpClient.Send()
 
 | # | Call site | Trigger |
 |---|---|---|
-| 1 | [HomeController.cs:425](../src/CustomerSite/Controllers/HomeController.cs#L425) (`AutoActivateSubscriptionAsync`) | Customer lands on the portal via a Marketplace token and self-service auto-activation runs |
-| 2 | [HomeController.cs:336](../src/CustomerSite/Controllers/HomeController.cs#L336) (landing-page `Index`, repeat-free-trial branch) | A purchaser who already had a free trial arrives with a new free-trial subscription; it is parked in `PendingActivation` and the publisher is notified |
-| 3 | [HomeController.cs:863](../src/CustomerSite/Controllers/HomeController.cs#L863) (`SubscriptionOperationAsync`) | Customer clicks **Activate** or **Deactivate** in the customer portal |
+| 1 | [HomeController.cs:449](../src/CustomerSite/Controllers/HomeController.cs#L449) (`AutoActivateSubscriptionAsync`) | Customer lands on the portal via a Marketplace token and self-service auto-activation runs |
+| 2 | [HomeController.cs:567](../src/CustomerSite/Controllers/HomeController.cs#L567) (`HoldForPublisherAsync`, from the landing-page `Index`) | The landing would auto-activate, but `ActivationHoldPolicy` holds the subscription for the publisher: an **existing ZoHo customer**, a **private plan**, or a **repeat free trial**. It is parked in `PendingActivation` and the publisher is emailed with the reason (§2.2a) |
+| 3 | [HomeController.cs:1003](../src/CustomerSite/Controllers/HomeController.cs#L1003) (`SubscriptionOperationAsync`) | Customer clicks **Activate** or **Deactivate** in the customer portal (a held Activate is parked and emailed with the reason, as in 2) |
 | 4 | [HomeController.cs:547](../src/AdminSite/Controllers/HomeController.cs#L547) (`SubscriptionOperation`) | Publisher admin clicks **Activate** or **Deactivate** in the admin portal |
 | 5 | [WebhookHandler.cs:402](../src/CustomerSite/WebHook/WebhookHandler.cs#L402) (`UnsubscribedAsync`) | Microsoft sends an **Unsubscribed** webhook (customer cancelled from Azure / M365 admin center) |
 
@@ -64,24 +64,67 @@ subscription is already activated (or parked) by the time the email step runs.
 ### 2.2 What the handler decides
 
 `NotificationStatusHandler.Process` reads the subscription's **current** status and derives two
-values ([NotificationStatusHandler.cs:143-155](../src/Services/StatusHandlers/NotificationStatusHandler.cs#L143-L155)):
+values ([NotificationStatusHandler.cs:156-168](../src/Services/StatusHandlers/NotificationStatusHandler.cs#L156-L168)):
 
 - `planEventName` — `"Unsubscribe"` if status is `Unsubscribed` or `UnsubscribeFailed`, else `"Activate"`
 - `processStatus` — `"failure"` if status is `ActivationFailed` or `UnsubscribeFailed`, else `"success"`
 
 Then it gates on three `ApplicationConfiguration` rows
-([NotificationStatusHandler.cs:157-171](../src/Services/StatusHandlers/NotificationStatusHandler.cs#L157-L171)):
+([NotificationStatusHandler.cs:170-190](../src/Services/StatusHandlers/NotificationStatusHandler.cs#L170-L190)):
 
 | Scenario | Config key | Seeded default | Sends when |
 |---|---|---|---|
-| Pending activation | `IsEmailEnabledForPendingActivation` | `false` | `planEventName == Activate` **and** status **is** `PendingActivation` |
+| Pending activation | `IsEmailEnabledForPendingActivation` | `false` | `planEventName == Activate` **and** status **is** `PendingActivation` (always, whatever the flag, when the caller passes a hold reason — call sites 2 and 3) |
 | Activation | `IsEmailEnabledForSubscriptionActivation` | `true` | `planEventName == Activate` **and** status is **not** `PendingActivation` |
 | Unsubscription | `IsEmailEnabledForUnsubscription` | `true` | `planEventName == Unsubscribe` |
 
-So with stock defaults: activation and unsubscription mail goes out; the "awaiting your action"
-pending-activation mail does not. **Because repeat free trials are parked in `PendingActivation`
-(call site 2), `IsEmailEnabledForPendingActivation` must be `true` for the publisher to be told
-about them by email.**
+So with stock defaults: activation and unsubscription mail goes out, and so does the "awaiting
+your action" mail for a subscription **held** by `ActivationHoldPolicy` (existing ZoHo customer,
+private plan, repeat free trial) — holds bypass `IsEmailEnabledForPendingActivation`, because the
+customer is told "the publisher has been notified" and a missed ZoHo hold means double billing.
+Other pending-activation mail (e.g. the legacy manual flow with auto-provisioning off and no hold)
+still needs the flag. **A held email still needs the `PendingActivation` template's ToRecipients
+(or a plan's Success Event Emails) and working SMTP** — otherwise the only trace is the
+Application Log row written when the subscription is held.
+
+### 2.2a Hold reason on the publisher email
+
+For a held subscription the publisher copy gets a tag on the subject (`[Existing ZoHo customer]`,
+`[Private plan]`, `[Repeat free trial]`) and a highlighted paragraph at the top of the body saying
+what to do ([ActivationHoldEmail.cs](../src/Services/Helpers/ActivationHoldEmail.cs), wording in
+[ActivationHoldPolicy.cs](../src/Services/Utilities/ActivationHoldPolicy.cs)). The ZoHo reason
+points at the ZoHo → Marketplace migration runbook. The **Copy To Customer** copy is sent without
+the reason. Note that a plan's **Success Event Emails** override replaces the To list, so keep
+those addresses internal — they receive the reason too.
+
+A held customer who lands again from the Azure portal is **not** re-parked or re-emailed: the
+landing restores `PendingActivation` (which Marketplace's `PendingFulfillmentStart` would otherwise
+overwrite) and just repeats the on-screen message.
+
+### 2.2b Existing ZoHo customer caught late, at Setup
+
+The landing-page check fails open: if the region lookup fails, an existing ZoHo customer activates
+like anyone else. The Setup page repeats the lookup, and while the tenant's `TenantRegions` row
+still says `ZoHoBilling` it catches the customer, sets `Subscriptions.ZoHoMigrationDetectedUtc`,
+logs an error, writes an Application Log row ("Existing ZoHo customer detected at Setup (missed at
+landing)…") and emails the publisher **once**
+([SetupController.cs](../src/CustomerSite/Controllers/SetupController.cs) `SendLateZoHoDetectionAlert`,
+content from `ActivationHoldEmail.ForLateZoHoDetection`).
+
+This email does **not** go through `NotificationStatusHandler`:
+
+- **Recipients:** the `PendingActivation` template's **ToRecipients**, **Cc** and **Bcc** — the same
+  people who get holds. A plan's Success Event Emails override is not used, and it is never copied
+  to the customer. With no To and no Bcc nothing is sent and the CustomerSite log has
+  "Late ZoHo detection for … NOT emailed".
+- **Not gated** by any `IsEmailEnabledFor*` flag.
+- **Subject:** `Existing ZoHo customer detected after purchase: <subscription name> [Existing ZoHo customer]`.
+- **Body:** subscription id, status, tenant and Read and Understood region, then what to do. If
+  the subscription is already `Subscribed`: the customer is now billed by both ZoHo and Microsoft,
+  cancel all their ZoHo subscriptions today. Otherwise: it is now held, do not activate until the
+  migration pre-checks are done. Both name the migration runbook.
+- **Once only:** sent only when the flag is newly set, so reloading Setup does not resend. A send
+  failure is logged and does not break the Setup page.
 
 ### 2.3 Resulting emails
 
@@ -106,7 +149,7 @@ Resolved in `EmailHelper.PrepareEmailContent`
    tab ([PlanDetails.cshtml:137](../src/AdminSite/Views/Plans/PlanDetails.cshtml#L137)).
 3. **Copy to customer**: if the same mapping row has `CopyToCustomer = true`, a **second,
    separate** email is sent with `To` set to the subscription owner's address
-   ([NotificationStatusHandler.cs:178-182](../src/Services/StatusHandlers/NotificationStatusHandler.cs#L178-L182)).
+   ([NotificationStatusHandler.cs:200-204](../src/Services/StatusHandlers/NotificationStatusHandler.cs#L200-L204)).
    The customer is not simply CC'd — they get their own send of identical content, and the
    BCC list from the template goes out again with it.
 
@@ -272,7 +315,7 @@ A BCC-only send (empty `To`) works.
 |---|---|---|---|
 | `IsEmailEnabledForSubscriptionActivation` | Lifecycle | `true` | Send on activation success/failure (`Subscribed`, `ActivationFailed`) |
 | `IsEmailEnabledForUnsubscription` | Lifecycle | `true` | Send on unsubscribe success/failure (`Unsubscribed`, `UnsubscribeFailed`) |
-| `IsEmailEnabledForPendingActivation` | Lifecycle | `false` | Send when a subscription lands in `PendingActivation` (manual-approval flows and parked repeat free trials) |
+| `IsEmailEnabledForPendingActivation` | Lifecycle | `false` | Send when a subscription lands in `PendingActivation` without a hold reason (legacy manual-approval flow). Subscriptions **held** by `ActivationHoldPolicy` are mailed regardless (§2.2) |
 | `IsEmailEnabledForTermsAcceptance` | Terms | `true` | Send the customer a confirmation when they accept the Marketplace terms + amendment in Setup (see §2.6) |
 | `SMTPHost` / `SMTPPort` / `SMTPUserName` / `SMTPPassword` / `SMTPSslEnabled` / `SMTPFromEmail` | Both | *(empty)* | SMTP connection and sender |
 | `ApplicationName` | Lifecycle | `Contoso` | `${ApplicationName}` token in template bodies |
@@ -314,12 +357,17 @@ One row per `EmailTemplate.Status`: `Failed`, `PendingActivation`, `Subscribed`,
 
 ```
 Customer auto-activated on portal entry   → yes, if IsEmailEnabledForSubscriptionActivation (best-effort)
-Repeat free trial parked for approval     → yes, if IsEmailEnabledForPendingActivation (best-effort)
+Held for approval at landing / Activate   → yes, ALWAYS, with the reason (best-effort; §2.2a)
+  (existing ZoHo customer, private plan,
+   repeat free trial)
+Held customer lands again                 → no (already notified; on-screen message only)
+ZoHo customer caught late, at Setup       → yes, ONCE, to the PendingActivation template recipients,
+                                            whatever the flags (§2.2b); never to the customer
 Customer clicks Activate (portal)         → yes, if IsEmailEnabledForSubscriptionActivation
 Admin clicks Activate (admin site)        → yes, same flag
 Customer/admin clicks Deactivate          → yes, if IsEmailEnabledForUnsubscription
 Customer accepts terms in Setup           → yes, to the accepter, if IsEmailEnabledForTermsAcceptance
-Subscription left in PendingActivation    → only if IsEmailEnabledForPendingActivation (default off)
+Other PendingActivation (no hold reason)  → only if IsEmailEnabledForPendingActivation (default off)
 Activation / unsubscribe failed           → yes, "Failed" template, via the same flags
 Webhook: Unsubscribed                     → yes, if IsEmailEnabledForUnsubscription
 Webhook: ChangePlan / ChangeQuantity /
@@ -336,9 +384,12 @@ Any of the above with bad SMTP settings   → no send; ApplicationLog row with t
 
 1. **Application Config**: fill the six `SMTP*` rows and set `ApplicationName`.
 2. **Application Config**: set the three `IsEmailEnabledFor*` flags for the scenarios you want.
-   Turn `IsEmailEnabledForPendingActivation` on if you want to hear about parked repeat free trials.
+   Held subscriptions (existing ZoHo customer, private plan, repeat free trial) are mailed even with
+   `IsEmailEnabledForPendingActivation` off; turn it on only for the legacy manual flow.
 3. **View Templates**: for each of `Subscribed`, `Unsubscribed`, `PendingActivation`, `Failed`,
-   set **ToRecipients** (and optionally **Bcc**), and replace the Contoso HTML body.
+   set **ToRecipients** (and optionally **Bcc**), and replace the Contoso HTML body. The
+   `PendingActivation` ToRecipients is where activation holds and the late ZoHo detection alert
+   (§2.2b) go — leave it empty and a ZoHo migration reaches nobody.
    For `TermsAccepted`, set **Bcc** if you want a publisher copy (To is always the accepter).
 4. **Plans → Events** (optional): per-plan **Success Event Emails** and **Copy To Customer**.
 5. Trigger a test (activate a test subscription) and check **Application Log** for

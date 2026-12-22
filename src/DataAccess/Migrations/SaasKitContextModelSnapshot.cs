@@ -17,7 +17,7 @@ namespace Marketplace.SaaS.Accelerator.DataAccess.Migrations
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "8.0.6")
+                .HasAnnotation("ProductVersion", "10.0.14")
                 .HasAnnotation("Relational:MaxIdentifierLength", 128);
 
             SqlServerModelBuilderExtensions.UseIdentityColumns(modelBuilder);
@@ -283,23 +283,19 @@ namespace Marketplace.SaaS.Accelerator.DataAccess.Migrations
 
                     SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
 
-                    b.Property<int?>("DimensionId")
-                        .IsRequired()
+                    b.Property<int>("DimensionId")
                         .HasColumnType("int");
 
-                    b.Property<int?>("FrequencyId")
-                        .IsRequired()
+                    b.Property<int>("FrequencyId")
                         .HasColumnType("int");
 
                     b.Property<DateTime?>("NextRunTime")
                         .HasColumnType("datetime2");
 
-                    b.Property<int?>("PlanId")
-                        .IsRequired()
+                    b.Property<int>("PlanId")
                         .HasColumnType("int");
 
-                    b.Property<double?>("Quantity")
-                        .IsRequired()
+                    b.Property<double>("Quantity")
                         .HasColumnType("float");
 
                     b.Property<string>("SchedulerName")
@@ -307,12 +303,10 @@ namespace Marketplace.SaaS.Accelerator.DataAccess.Migrations
                         .HasMaxLength(50)
                         .HasColumnType("nvarchar(50)");
 
-                    b.Property<DateTime?>("StartDate")
-                        .IsRequired()
+                    b.Property<DateTime>("StartDate")
                         .HasColumnType("datetime2");
 
-                    b.Property<int?>("SubscriptionId")
-                        .IsRequired()
+                    b.Property<int>("SubscriptionId")
                         .HasColumnType("int");
 
                     b.HasKey("Id");
@@ -1250,6 +1244,9 @@ namespace Marketplace.SaaS.Accelerator.DataAccess.Migrations
 
                     b.Property<int?>("UserId")
                         .HasColumnType("int");
+
+                    b.Property<DateTime?>("ZoHoMigrationDetectedUtc")
+                        .HasColumnType("datetime2");
 
                     b.HasKey("Id");
 

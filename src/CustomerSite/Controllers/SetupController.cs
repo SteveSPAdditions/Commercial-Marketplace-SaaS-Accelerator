@@ -10,6 +10,7 @@ using Marketplace.SaaS.Accelerator.CustomerSite.Models;
 using Marketplace.SaaS.Accelerator.DataAccess.Contracts;
 using Marketplace.SaaS.Accelerator.Services.Configurations;
 using Marketplace.SaaS.Accelerator.Services.Contracts;
+using Marketplace.SaaS.Accelerator.Services.Helpers;
 using Marketplace.SaaS.Accelerator.Services.Models;
 using Marketplace.SaaS.Accelerator.Services.Services;
 using Marketplace.SaaS.Accelerator.Services.Utilities;
@@ -36,6 +37,10 @@ public class SetupController : BaseController
     private readonly ITermsAcceptanceService termsService;
     private readonly SaaSApiClientConfiguration config;
     private readonly SaaSClientLogger<SetupController> logger;
+    private readonly ApplicationLogService applicationLogService;
+    private readonly IEmailService emailService;
+    private readonly IApplicationConfigRepository applicationConfigRepository;
+    private readonly IEmailTemplateRepository emailTemplateRepository;
 
     /// <summary>
     /// Graph scopes requested per-call during Setup. These are acquired just-in-time via
@@ -60,8 +65,16 @@ public class SetupController : BaseController
         ITokenAcquisition tokenAcquisition,
         ITermsAcceptanceService termsService,
         SaaSApiClientConfiguration config,
-        SaaSClientLogger<SetupController> logger) : base(appVersionService)
+        SaaSClientLogger<SetupController> logger,
+        IApplicationLogRepository applicationLogRepository,
+        IEmailService emailService,
+        IApplicationConfigRepository applicationConfigRepository,
+        IEmailTemplateRepository emailTemplateRepository) : base(appVersionService)
     {
+        this.emailService = emailService;
+        this.applicationConfigRepository = applicationConfigRepository;
+        this.emailTemplateRepository = emailTemplateRepository;
+        this.applicationLogService = new ApplicationLogService(applicationLogRepository);
         this.subscriptionRepo = subscriptionRepo;
         this.consentRepo = consentRepo;
         this.siteRepo = siteRepo;
@@ -86,6 +99,17 @@ public class SetupController : BaseController
             return Guid.TryParse(tid, out var t) ? t : Guid.Empty;
         }
     }
+
+    /// <summary>
+    /// True for the statuses in which a subscription is still waiting for (manual) activation. Used
+    /// with the existing-ZoHo-customer flag: such a tenant must not have its region saved or fanned
+    /// out -- either one leads R&U to switch the tenant to Marketplace -- until the publisher has
+    /// activated it after the migration pre-checks.
+    /// </summary>
+    private static bool IsAwaitingPublisherActivation(string subscriptionStatus)
+        => subscriptionStatus == SubscriptionStatusEnumExtension.PendingFulfillmentStart.ToString()
+           || subscriptionStatus == SubscriptionStatusEnumExtension.PendingActivation.ToString()
+           || subscriptionStatus == SubscriptionStatusEnumExtension.ActivationFailed.ToString();
 
     /// <summary>Signed-in user's Entra object id (the 'oid' claim), or null if absent.</summary>
     private string CurrentUserObjectId =>
@@ -235,6 +259,9 @@ public class SetupController : BaseController
             SubscriptionName = subscription.Name,
             PlanId = subscription.AmpplanId,
             TenantId = tenantId,
+            ExistingZoHoCustomer = subscription.ZoHoMigrationDetectedUtc.HasValue,
+            AwaitingPublisherActivation = subscription.ZoHoMigrationDetectedUtc.HasValue
+                && IsAwaitingPublisherActivation(subscription.SubscriptionStatus),
             Step1 = StepState.Complete,
             TermsBlocking = termsBlocking,
             StepTerms = !terms.Required ? StepState.Complete
@@ -280,7 +307,42 @@ public class SetupController : BaseController
                 && !string.IsNullOrEmpty(lookup.AzRegion)
                 && lookup.AzRegion != "?";
 
-            if (detected)
+            // Backstop for the landing-page ZoHo check (which fails open on a lookup outage). This
+            // lookup still reports the tenant's ZoHo provider until R&U switches it to MarketplaceSaaS
+            // -- at the next daily reconcile once a region is saved here (or at once via the fan-out
+            // for a manually picked region) -- so record it now or the migration banner is lost for
+            // good. If the subscription is already active this only flags it and alerts; it can't block.
+            if (!vm.ExistingZoHoCustomer && ZoHoTenantGuard.IsExistingZoHoCustomer(lookup))
+            {
+                vm.ExistingZoHoCustomer = true;
+                vm.AwaitingPublisherActivation = IsAwaitingPublisherActivation(subscription.SubscriptionStatus);
+                if (this.subscriptionRepo.MarkZoHoMigrationDetected(subscriptionId, DateTime.UtcNow))
+                {
+                    var message = $"Existing ZoHo customer detected at Setup (missed at landing): subscription {subscriptionId} ({subscription.SubscriptionStatus}), tenant {tenantId}, R&U region {lookup.AzRegion}. "
+                        + "If already activated it is now billed by both ZoHo and Microsoft -- follow the ZoHo -> Marketplace migration runbook now.";
+                    this.logger.Error(HttpUtility.HtmlEncode(message));
+                    try
+                    {
+                        await this.applicationLogService.AddApplicationLog(message).ConfigureAwait(false);
+                    }
+                    catch (Exception logEx)
+                    {
+                        this.logger.Error($"Could not write the late-ZoHo-detection ApplicationLog row for {subscriptionId}: {logEx.Message}", logEx);
+                    }
+
+                    this.SendLateZoHoDetectionAlert(subscription, tenantId, lookup.AzRegion);
+                }
+            }
+
+            if (vm.AwaitingPublisherActivation)
+            {
+                // Held for the publisher as an existing ZoHo customer: saving a region now would let
+                // R&U's daily reconcile switch the tenant to Marketplace before the publisher has run
+                // the migration, and the snapshot it reads does not filter by status. Leave the
+                // region step untouched until the subscription is activated.
+                vm.Step2 = StepState.Locked;
+            }
+            else if (detected)
             {
                 var storedRegion = consent?.AzureRegion;
                 var matches = string.Equals(storedRegion, lookup.AzRegion, StringComparison.OrdinalIgnoreCase);
@@ -452,6 +514,39 @@ public class SetupController : BaseController
         return vm;
     }
 
+    /// <summary>
+    /// Emails the publisher that Setup caught an existing ZoHo customer the landing page missed.
+    /// Sent once: the caller only reaches here when the flag was newly set. Never throws -- a mail
+    /// failure must not break the Setup page; the Error log and ApplicationLog row remain.
+    /// </summary>
+    private void SendLateZoHoDetectionAlert(Marketplace.SaaS.Accelerator.DataAccess.Entities.Subscriptions subscription, Guid tenantId, string region)
+    {
+        try
+        {
+            var template = this.emailTemplateRepository.GetTemplateForStatus(ActivationHoldEmail.PublisherAlertTemplateStatus);
+            var content = ActivationHoldEmail.ForLateZoHoDetection(
+                template,
+                this.applicationConfigRepository,
+                subscription.AmpsubscriptionId,
+                subscription.Name,
+                subscription.SubscriptionStatus,
+                tenantId,
+                region);
+            if (content == null)
+            {
+                this.logger.Error(HttpUtility.HtmlEncode(
+                    $"Late ZoHo detection for {subscription.AmpsubscriptionId} NOT emailed: the {ActivationHoldEmail.PublisherAlertTemplateStatus} email template has no recipients."));
+                return;
+            }
+
+            this.emailService.SendEmail(content);
+        }
+        catch (Exception ex)
+        {
+            this.logger.Error($"Late ZoHo detection email failed for {subscription.AmpsubscriptionId}: {ex.Message}", ex);
+        }
+    }
+
     private static StepState LockUnlessDone(StepState state) =>
         state == StepState.Complete || state == StepState.InProgress ? state : StepState.Locked;
 
@@ -601,6 +696,15 @@ public class SetupController : BaseController
         if (this.TermsGateBlocks(subscriptionId, out var termsBlocked))
         {
             return termsBlocked;
+        }
+
+        // An existing ZoHo customer still waiting for the publisher: the fan-out below would switch
+        // the tenant to Marketplace immediately, ahead of the migration pre-checks.
+        if (subscription.ZoHoMigrationDetectedUtc.HasValue && IsAwaitingPublisherActivation(subscription.SubscriptionStatus))
+        {
+            this.TempData["FlashMessage"] = "This subscription is waiting for the publisher to activate it. You can choose the region once it is active.";
+            this.TempData["FlashIsError"] = true;
+            return this.RedirectToAction(nameof(Index), new { subscriptionId });
         }
 
         if (string.IsNullOrWhiteSpace(azureRegion))

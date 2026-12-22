@@ -99,6 +99,16 @@ public class AzureRegionService : IAzureRegionService
                 var azRegion = string.IsNullOrWhiteSpace(parsed.AzRegion) ? "?" : parsed.AzRegion;
                 if (azRegion == "?")
                 {
+                    // Function1 answers "?" both for an unknown tenant AND (HTTP 200 + Error) when its own
+                    // lookup threw. The latter is indistinguishable downstream once merged into the union
+                    // below, so surface it here -- it can hide an existing tenant (e.g. the ZoHo check).
+                    if (!string.IsNullOrWhiteSpace(parsed.Error))
+                    {
+                        this.logger.LogWarning(
+                            "Function1 in region {Region} returned an error for tenant {TenantId} (treated as not found there): {Error}",
+                            region, tenantId, parsed.Error);
+                    }
+
                     // Reachable, but this region can't identify the tenant (e.g. a new/unassigned tenant
                     // with no TenantRegions row). Its AzureRegionSelectors are still the authoritative,
                     // tenant-aware pick list -- Function1 gates E5 -> DEV/LH server-side -- so DON'T discard
@@ -126,10 +136,15 @@ public class AzureRegionService : IAzureRegionService
                     AzureRegionSelectors = parsed.AzureRegionSelectors ?? new List<RegionSelector>(),
                     Error = parsed.Error,
                     IsFallback = false,
+                    SubscriptionProvider = parsed.SubscriptionProvider,
                 };
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
+                // The CALLER cancelled (request aborted / its own time budget). An HttpClient
+                // timeout also surfaces as a TaskCanceledException but with ct NOT cancelled -- that
+                // is one slow region, recorded below so the scan moves on to the next region instead
+                // of abandoning the lookup (which made the existing-ZoHo-customer check fail open).
                 throw;
             }
             catch (Exception ex)
@@ -399,5 +414,6 @@ public class AzureRegionService : IAzureRegionService
         public string AzRegion { get; set; }
         public List<RegionSelector> AzureRegionSelectors { get; set; }
         public string Error { get; set; }
+        public string SubscriptionProvider { get; set; }
     }
 }

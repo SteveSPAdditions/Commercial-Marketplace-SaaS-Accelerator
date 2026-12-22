@@ -36,6 +36,46 @@
     border-color: #a4262c;
 }
 
+/* ---- Existing direct (ZoHo) customer moving to Marketplace ---- */
+.setup-migration-notice {
+    font-family: "Segoe UI", "Segoe UI Web (West European)", -apple-system, BlinkMacSystemFont, Roboto, "Helvetica Neue", sans-serif;
+    max-width: 720px;
+    margin: 20px 0 1rem 0;
+    padding: 0.75rem 1rem;
+    border: 1px solid #edebe9;
+    border-left: 4px solid #c19c00;
+    border-radius: 2px;
+    background: #fff4ce;
+    color: #323130;
+    font-size: 0.875rem;
+    line-height: 1.5;
+}
+
+.setup-migration-notice p {
+    margin: 0 0 0.5rem 0;
+}
+
+.setup-migration-notice ol {
+    margin: 0 0 0.5rem 0;
+    padding-left: 1.25rem;
+}
+
+.setup-migration-notice > :last-child {
+    margin-bottom: 0;
+}
+
+.setup-migration-notice__title {
+    font-weight: 600;
+}
+
+.setup-migration-reminder {
+    color: #323130;
+}
+
+.setup-migration-reminder .fa {
+    color: #c19c00;
+}
+
 /* ---- Step tiles ---- */
 .setup-checklist {
     list-style: none;

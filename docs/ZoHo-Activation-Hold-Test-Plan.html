@@ -1,0 +1,495 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Test plan: ZoHo customer hold, banner and publisher emails</title>
+<style>
+  :root {
+    --ink: #1f2328; --muted: #59636e; --line: #d1d9e0; --bg: #f6f8fa; --card: #fff;
+    --pass: #1a7f37; --fail: #cf222e; --blocked: #9a6700; --na: #6e7781; --todo: #0969da;
+    --pass-bg: #dafbe1; --fail-bg: #ffebe9; --blocked-bg: #fff8c5; --na-bg: #eaeef2;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.5 "Segoe UI", system-ui, sans-serif; color: var(--ink); background: var(--bg); }
+  header { background: var(--card); border-bottom: 1px solid var(--line); padding: 20px 28px 12px; position: sticky; top: 0; z-index: 5; }
+  h1 { font-size: 21px; margin: 0 0 4px; }
+  .sub { color: var(--muted); margin: 0 0 12px; font-size: 14px; }
+  .meta { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 10px; }
+  .meta label { font-size: 13px; color: var(--muted); display: flex; flex-direction: column; }
+  .meta input { font: inherit; padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; min-width: 200px; }
+  .bar { display: flex; height: 10px; border-radius: 5px; overflow: hidden; background: var(--na-bg); margin: 6px 0; }
+  .bar span { display: block; height: 100%; transition: width .2s; }
+  .counts { font-size: 13px; color: var(--muted); display: flex; gap: 14px; flex-wrap: wrap; }
+  .counts b { color: var(--ink); }
+  .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; }
+  .toolbar select, .toolbar input, button { font: inherit; font-size: 13px; padding: 5px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--card); cursor: pointer; }
+  .toolbar input { cursor: text; min-width: 200px; }
+  button:hover { background: var(--bg); }
+  button.primary { background: var(--todo); border-color: var(--todo); color: #fff; }
+  button.primary:hover { background: #0860c4; }
+  main { max-width: 1100px; margin: 0 auto; padding: 20px 28px 60px; }
+  section.group { margin-bottom: 28px; }
+  section.group > h2 { font-size: 17px; margin: 0 0 4px; }
+  section.group > p.intro { margin: 0 0 12px; color: var(--muted); font-size: 14px; }
+  .test { background: var(--card); border: 1px solid var(--line); border-left: 5px solid var(--todo); border-radius: 8px; margin-bottom: 10px; }
+  .test[data-status="pass"] { border-left-color: var(--pass); }
+  .test[data-status="fail"] { border-left-color: var(--fail); }
+  .test[data-status="blocked"] { border-left-color: var(--blocked); }
+  .test[data-status="na"] { border-left-color: var(--na); opacity: .75; }
+  .test summary { list-style: none; cursor: pointer; padding: 10px 14px; display: flex; gap: 10px; align-items: center; }
+  .test summary::-webkit-details-marker { display: none; }
+  .test summary .chev { transition: transform .15s; color: var(--muted); width: 12px; }
+  .test[open] summary .chev { transform: rotate(90deg); }
+  .tid { font: 600 12px ui-monospace, Consolas, monospace; color: var(--muted); min-width: 52px; }
+  .ttitle { flex: 1; font-weight: 600; }
+  .prio { font-size: 11px; padding: 1px 7px; border-radius: 10px; border: 1px solid var(--line); color: var(--muted); }
+  .prio.p1 { border-color: var(--fail); color: var(--fail); }
+  .pill { font-size: 12px; padding: 2px 9px; border-radius: 10px; background: #ddf4ff; color: var(--todo); white-space: nowrap; }
+  .pill.pass { background: var(--pass-bg); color: var(--pass); }
+  .pill.fail { background: var(--fail-bg); color: var(--fail); }
+  .pill.blocked { background: var(--blocked-bg); color: var(--blocked); }
+  .pill.na { background: var(--na-bg); color: var(--na); }
+  .body { padding: 0 16px 14px 36px; border-top: 1px solid var(--line); }
+  .body h4 { margin: 12px 0 4px; font-size: 13px; text-transform: uppercase; letter-spacing: .03em; color: var(--muted); }
+  .body ol, .body ul { margin: 0; padding-left: 20px; }
+  .body li { margin: 2px 0; }
+  .quote { background: var(--bg); border-left: 3px solid var(--line); padding: 4px 10px; margin: 4px 0; font-size: 14px; }
+  pre { background: #0d1117; color: #e6edf3; padding: 10px 12px; border-radius: 6px; overflow-x: auto; font: 12.5px/1.45 ui-monospace, Consolas, monospace; margin: 6px 0; position: relative; }
+  pre button.copy { position: absolute; top: 6px; right: 6px; font-size: 11px; padding: 2px 7px; background: #30363d; color: #e6edf3; border-color: #30363d; }
+  code { font: 12.5px ui-monospace, Consolas, monospace; background: var(--bg); padding: 1px 4px; border-radius: 4px; }
+  .result { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 14px; padding-top: 10px; border-top: 1px dashed var(--line); }
+  .result .sbtn { padding: 4px 12px; }
+  .result .sbtn.on[data-s="pass"] { background: var(--pass); color: #fff; border-color: var(--pass); }
+  .result .sbtn.on[data-s="fail"] { background: var(--fail); color: #fff; border-color: var(--fail); }
+  .result .sbtn.on[data-s="blocked"] { background: var(--blocked); color: #fff; border-color: var(--blocked); }
+  .result .sbtn.on[data-s="na"] { background: var(--na); color: #fff; border-color: var(--na); }
+  .result .sbtn.on[data-s="todo"] { background: var(--todo); color: #fff; border-color: var(--todo); }
+  .result textarea { width: 100%; min-height: 54px; font: inherit; font-size: 13px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; margin-top: 4px; }
+  .stamp { font-size: 12px; color: var(--muted); }
+  .legend { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 12px 16px; margin-bottom: 24px; font-size: 14px; }
+  .legend table { border-collapse: collapse; width: 100%; }
+  .legend td, .legend th { text-align: left; padding: 4px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  .legend th { font-size: 12px; color: var(--muted); text-transform: uppercase; }
+  .warn { background: var(--blocked-bg); border: 1px solid #d4a72c; border-radius: 8px; padding: 10px 14px; margin-bottom: 18px; font-size: 14px; }
+  .hidden { display: none !important; }
+  #toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--ink); color: #fff; padding: 8px 16px; border-radius: 6px; font-size: 13px; opacity: 0; transition: opacity .2s; pointer-events: none; }
+  #toast.show { opacity: 1; }
+  @media print {
+    header { position: static; }
+    .toolbar, .result button, pre button.copy { display: none; }
+    .test { break-inside: avoid; }
+    details.test > .body { display: block; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>Test plan: ZoHo customer hold, migration banner and publisher emails</h1>
+  <p class="sub">CustomerSite changes, December 2026 (not yet committed). Work through the tests in order: later ones reuse subscriptions from earlier ones. Results save in this browser automatically.</p>
+  <div class="meta">
+    <label>Tester <input id="m-tester" placeholder="Name"></label>
+    <label>Environment <input id="m-env" placeholder="e.g. rau dev"></label>
+    <label>Build / date deployed <input id="m-build" placeholder="e.g. 2026-12-23"></label>
+  </div>
+  <div class="bar" id="bar"></div>
+  <div class="counts" id="counts"></div>
+  <div class="toolbar">
+    <select id="f-status">
+      <option value="all">All statuses</option>
+      <option value="todo">Not run</option>
+      <option value="pass">Pass</option>
+      <option value="fail">Fail</option>
+      <option value="blocked">Blocked</option>
+      <option value="na">N/A</option>
+    </select>
+    <select id="f-prio">
+      <option value="all">All priorities</option>
+      <option value="P1">P1 only</option>
+      <option value="P2">P2 only</option>
+    </select>
+    <input id="f-text" type="search" placeholder="Search tests">
+    <button id="b-expand">Expand all</button>
+    <button id="b-collapse">Collapse all</button>
+    <button id="b-copy" class="primary">Copy results (Markdown)</button>
+    <button id="b-download">Download results</button>
+    <button id="b-reset">Reset</button>
+  </div>
+</header>
+
+<main>
+  <div class="warn">
+    <strong>Regional masters are shared.</strong> Function1 in each region checks its own master and then the DEV master, so a test tenant in DEV/LH is found from USA, UK or CA. Anything you change in <code>TenantRegions</code> to reset a test tenant must be done in <em>every</em> master that holds that tenant, and only for test tenants. Run all SQL yourself in SSMS.
+  </div>
+
+  <div class="legend">
+    <table>
+      <tr><th>Tenant</th><th>What it needs</th><th>Used in</th></tr>
+      <tr><td><b>T-ZOHO</b></td><td>A test tenant with a <code>TenantRegions</code> row that has a real <code>AzureRegion</code> (not empty) and <code>SubscriptionProvider = 'ZoHoBilling'</code>. No live accelerator subscription.</td><td>LAND, HELD, ACT, LATE, BTN</td></tr>
+      <tr><td><b>T-NEW</b></td><td>A tenant with no <code>TenantRegions</code> row in any master.</td><td>LAND, REG</td></tr>
+      <tr><td><b>T-MKT</b></td><td>A tenant whose row has <code>SubscriptionProvider = 'MarketplaceSaaS'</code> (a resubscribe).</td><td>LAND</td></tr>
+      <tr><td><b>T-TRIAL</b></td><td>A purchaser that already had a free trial subscription (any status).</td><td>LAND</td></tr>
+    </table>
+    <p style="margin:8px 0 0">One subscription per tenant at a time: unsubscribe the previous test subscription before buying again from the same tenant.</p>
+  </div>
+
+  <div id="groups"></div>
+</main>
+<div id="toast"></div>
+
+<script>
+const SQL = {
+  sub: "SELECT AMPSubscriptionId, Name, AMPPlanId, SubscriptionStatus, ZoHoMigrationDetectedUtc\nFROM Subscriptions\nWHERE AMPSubscriptionId = '<subscription id>';",
+  log: "SELECT TOP 20 ActionTime, LogDetail\nFROM ApplicationLog\nORDER BY Id DESC;",
+  tpl: "SELECT Status, ToRecipients, Cc, Bcc, IsActive\nFROM EmailTemplate\nWHERE Status = 'PendingActivation';",
+  cfg: "SELECT Name, Value\nFROM ApplicationConfiguration\nWHERE Name IN ('IsAutomaticProvisioningSupported', 'IsEmailEnabledForPendingActivation',\n               'SMTPHost', 'SMTPPort', 'SMTPFromEmail');",
+  consent: "SELECT AmpSubscriptionId, AzureRegion, AzureRegionSelectedByUpn, TenantRegionsFanOutCompleteUtc\nFROM SubscriptionTenantConsent\nWHERE AmpSubscriptionId = '<subscription id>';",
+  tr: "-- Run in each regional master that holds the test tenant\nSELECT TenantId, AzureRegion, SubscriptionProvider, SubscriptionId, Modified\nFROM TenantRegions\nWHERE TenantId = '<tenant id>';",
+  trCount: "-- Run in each regional master (USA, UK, CA, DEV)\nSELECT SubscriptionProvider,\n       SUM(CASE WHEN AzureRegion IS NULL OR AzureRegion = '' THEN 1 ELSE 0 END) AS NoRegion,\n       COUNT(*) AS Total\nFROM TenantRegions\nGROUP BY SubscriptionProvider;",
+  migration: "SELECT MigrationId FROM __EFMigrationsHistory\nWHERE MigrationId LIKE '%AddSubscriptionZoHoMigrationDetected%';\n\nSELECT COLUMN_NAME, DATA_TYPE, IS_NULLABLE\nFROM INFORMATION_SCHEMA.COLUMNS\nWHERE TABLE_NAME = 'Subscriptions' AND COLUMN_NAME = 'ZoHoMigrationDetectedUtc';",
+  clearFlag: "-- TEST SUBSCRIPTION ONLY: makes the landing check look as if it missed\nUPDATE Subscriptions\nSET ZoHoMigrationDetectedUtc = NULL\nWHERE AMPSubscriptionId = '<subscription id>';",
+  resetZoho: "-- TEST TENANT ONLY, in every master that holds it: put it back to ZoHo\nUPDATE TenantRegions\nSET SubscriptionProvider = 'ZoHoBilling', SubscriptionId = NULL\nWHERE TenantId = '<tenant id>';",
+  tplBlank: "-- Remember the current value first (see the template query)\nUPDATE EmailTemplate SET ToRecipients = '' , Bcc = ''\nWHERE Status = 'PendingActivation';\n-- ...run the test, then restore the saved values",
+  autoOff: "UPDATE ApplicationConfiguration SET Value = 'false'\nWHERE Name = 'IsAutomaticProvisioningSupported';\n-- restore to 'true' after the BTN tests",
+  emailOff: "UPDATE ApplicationConfiguration SET Value = 'false'\nWHERE Name = 'IsEmailEnabledForPendingActivation';\n-- restore the previous value afterwards",
+};
+
+const MSG = {
+  zohoCustomer: "Your organisation already uses Read and Understood under a direct (non-Marketplace) subscription. So that you are not billed twice, the publisher will contact you to agree the move (which sites to carry over, and any remaining value on your existing subscription) before activating this Marketplace subscription. The publisher has been notified.",
+  generic: "Your subscription requires publisher approval before it can be activated. The publisher has been notified and will activate it shortly.",
+  trial: "Your free trial requires publisher approval because a previous subscription from your organization was found. The publisher has been notified and will activate it shortly.",
+  waiting: "This subscription is waiting for the publisher to activate it. The publisher will contact you first to agree the move. Setup continues once it is active.",
+  step2Locked: "Available once the publisher has activated this subscription.",
+  regionRefused: "This subscription is waiting for the publisher to activate it. You can choose the region once it is active.",
+};
+
+const GROUPS = [
+{
+  id: "PRE", title: "Preconditions",
+  intro: "Check these before any other test. A failure here blocks the rest.",
+  tests: [
+    { id: "PRE-1", p: "P1", title: "Unit tests pass",
+      steps: ["From the repo root run <code>dotnet test src/Services.Test/Services.Test.csproj</code>."],
+      expected: ["All 99 pass (95 earlier + 4 new late-detection email tests). Passed locally on 2026-12-22."] },
+    { id: "PRE-2", p: "P1", title: "Deployed with Upgrade.ps1 and the migration applied",
+      steps: ["Deploy CustomerSite and AdminSite with <code>deployment/Upgrade.ps1</code> (not Publish.ps1, which doesn't run migrations).", "Run the SQL below against the accelerator database."],
+      expected: ["Migration <code>AddSubscriptionZoHoMigrationDetected</code> is listed.", "Column <code>Subscriptions.ZoHoMigrationDetectedUtc</code> exists, is <code>datetime2</code> and nullable."],
+      sql: ["migration"] },
+    { id: "PRE-3", p: "P1", title: "Activation and email settings",
+      steps: ["Run the config and template queries.", "Confirm the CustomerSite App Service has <code>SaaSApiConfiguration__RedirectActivateToSetup = true</code>."],
+      expected: ["<code>IsAutomaticProvisioningSupported = true</code>.", "SMTP settings are filled in.", "The <code>PendingActivation</code> template has your address in <code>ToRecipients</code>. Holds and the late-detection alert both go there."],
+      sql: ["cfg", "tpl"] },
+    { id: "PRE-4", p: "P1", title: "Function1 returns SubscriptionProvider in every region",
+      steps: ["POST <code>{\"tenantId\":\"&lt;T-ZOHO id&gt;\"}</code> to Function1 in USA, UK and CA (the Postman collection in <code>tools/postman/</code> or any HTTP client).", "Repeat with the T-NEW tenant id."],
+      expected: ["T-ZOHO: every region answers its real <code>AzRegion</code> and <code>\"SubscriptionProvider\": \"ZoHoBilling\"</code>.", "T-NEW: <code>AzRegion</code> is <code>\"?\"</code> (provider shows the default ZoHoBilling; the accelerator ignores it when the region is \"?\")."] },
+    { id: "PRE-5", p: "P2", title: "Check for tenants that would be held by mistake",
+      steps: ["Run the count query in each master."],
+      expected: ["Note how many ZoHoBilling rows exist; every one of those tenants will be held if it buys.", "<code>NoRegion</code> is 0 for ZoHoBilling. A ZoHo row with no region is NOT detected (Function1 answers \"?\")."],
+      sql: ["trCount"] },
+  ]
+},
+{
+  id: "LAND", title: "Landing page: detection and holds",
+  intro: "Buy the offer from each tenant and land on the CustomerSite. Holds happen before anything is activated.",
+  tests: [
+    { id: "LAND-1", p: "P1", title: "Existing ZoHo customer buying a public plan is held",
+      pre: "T-ZOHO, public plan.",
+      steps: ["Buy the offer from T-ZOHO and land on the CustomerSite.", "Check the database, the ApplicationLog and your inbox."],
+      expected: [
+        "The subscription is NOT activated: status <code>PendingActivation</code>.",
+        "<code>ZoHoMigrationDetectedUtc</code> is set.",
+        "The customer sees an information notice (blue, not a red error) with:<div class='quote'>" + MSG.zohoCustomer + "</div>",
+        "ApplicationLog has \"Subscription …: purchaser tenant … is an existing ZoHo-billed Read and Understood customer (region …)…\" and \"Auto-activation held for subscription … ExistingZoHoCustomer. …\".",
+        "You get ONE pending-activation email whose subject ends with <code>[Existing ZoHo customer]</code> and whose body starts with a red box: \"Held for manual activation — Existing ZoHo customer.\" followed by the runbook instructions.",
+        "If CopyToCustomer is on for the plan, the customer's copy has no red box and no tag."],
+      sql: ["sub", "log"] },
+    { id: "LAND-2", p: "P1", title: "Brand-new customer still activates by itself",
+      pre: "T-NEW, public plan.",
+      steps: ["Buy and land. Time the landing page roughly."],
+      expected: ["Subscription goes to <code>Subscribed</code> and the customer is taken to Setup as before.", "<code>ZoHoMigrationDetectedUtc</code> is NULL.", "No hold email, no migration banner in Setup.", "Landing takes a few seconds at most (the check asks all three regions in turn for a new tenant; capped at 30 s)."],
+      sql: ["sub"] },
+    { id: "LAND-3", p: "P2", title: "Existing Marketplace tenant (resubscribe) still activates by itself",
+      pre: "T-MKT, public plan.",
+      steps: ["Buy and land."],
+      expected: ["Subscribed, flag NULL, no banner, no hold email."],
+      sql: ["sub"] },
+    { id: "LAND-4", p: "P1", title: "Private plan is held at landing (new behaviour)",
+      pre: "T-NEW (or another non-ZoHo tenant), a private plan.",
+      steps: ["Buy the private plan and land."],
+      expected: ["Status <code>PendingActivation</code>; no Activate button for the customer.", "Customer notice (blue):<div class='quote'>" + MSG.generic + "</div>", "Email subject ends <code>[Private plan]</code>; red box says \"Private plan '&lt;plan id&gt;': capture the metered user threshold (N) and activate the subscription in the admin portal.\""],
+      sql: ["sub"] },
+    { id: "LAND-5", p: "P2", title: "Repeat free trial is held",
+      pre: "T-TRIAL, free-trial plan.",
+      steps: ["Buy the trial again and land."],
+      expected: ["Status <code>PendingActivation</code>.", "Customer notice (blue, previously a red error):<div class='quote'>" + MSG.trial + "</div>", "Email subject ends <code>[Repeat free trial]</code>."],
+      sql: ["sub"] },
+    { id: "LAND-6", p: "P2", title: "ZoHo wins over private plan",
+      pre: "T-ZOHO (reset to ZoHo, see ACT-4), private plan.",
+      steps: ["Buy the private plan from T-ZOHO and land."],
+      expected: ["Held; customer sees the ZoHo message, not the generic one.", "Email tag is <code>[Existing ZoHo customer]</code>, not <code>[Private plan]</code>."] },
+    { id: "LAND-7", p: "P1", title: "Landing again on a held subscription does not email again",
+      pre: "The held subscription from LAND-1.",
+      steps: ["Open the subscription's landing link again (from the Marketplace \"Configure account\" link)."],
+      expected: ["Still <code>PendingActivation</code>; the same customer notice appears.", "NO second hold email."],
+      sql: ["sub"] },
+    { id: "LAND-8", p: "P2", title: "Holds email even when pending-activation emails are switched off",
+      pre: "Any tenant that will be held (T-ZOHO reset, or a private plan).",
+      steps: ["Switch <code>IsEmailEnabledForPendingActivation</code> off.", "Buy and land.", "Restore the setting."],
+      expected: ["The hold email is still sent."],
+      sql: ["emailOff"] },
+  ]
+},
+{
+  id: "HELD", title: "Setup while held (existing ZoHo customer)",
+  intro: "Use the held subscription from LAND-1. Nothing here may save a region, or R&U could switch the tenant to Marketplace before you've agreed the migration.",
+  tests: [
+    { id: "HELD-1", p: "P1", title: "Setup shows the banner and locks the region step",
+      steps: ["Open Setup for the held subscription (from the subscriptions list or /Setup/&lt;id&gt;)."],
+      expected: [
+        "Yellow banner titled \"Moving from your existing Read and Understood subscription\".",
+        "It starts with: <div class='quote'>" + MSG.waiting + "</div>",
+        "Region step is locked with \"" + MSG.step2Locked + "\"",
+        "<code>SubscriptionTenantConsent.AzureRegion</code> stays NULL (nothing auto-saved).",
+        "<code>TenantRegions.SubscriptionProvider</code> is still ZoHoBilling in every master."],
+      sql: ["consent", "tr"] },
+    { id: "HELD-2", p: "P2", title: "Posting a region directly is refused",
+      steps: ["While held, replay the region form POST (browser dev tools, or an old tab from before the hold)."],
+      expected: ["Red notice: \"" + MSG.regionRefused + "\"", "Redirected back to Setup; no region saved; no fan-out to the masters."],
+      sql: ["consent", "tr"] },
+  ]
+},
+{
+  id: "ACT", title: "After you activate: region, switch to Marketplace, banner hides",
+  intro: "Activate the LAND-1 subscription from the AdminSite, then continue as the customer.",
+  tests: [
+    { id: "ACT-1", p: "P1", title: "After activation Setup continues, banner still shown",
+      steps: ["Activate the subscription in the AdminSite.", "Open Setup as the customer."],
+      expected: ["Status <code>Subscribed</code>.", "Banner still shown, but WITHOUT the \"waiting for the publisher\" paragraph.", "Region is detected and saved automatically (Step 2 complete or propagating).", "Step 4 (SharePoint sites) shows the reminder: \"Add every site you want to keep using Read and Understood on and grant access…\""],
+      sql: ["sub", "consent"] },
+    { id: "ACT-2", p: "P1", title: "Provider switches at the next daily reconcile, not at activation",
+      steps: ["Right after ACT-1, check <code>TenantRegions</code>.", "Check again after the next daily <code>SaaSInitialiseTenantRegionsHandler</code> run."],
+      expected: ["Immediately after activation: still <code>ZoHoBilling</code> (the Activated push does not switch a ZoHo row).", "After the reconcile: <code>MarketplaceSaaS</code>.", "If the customer picked the region by hand instead, it switches straight away (fan-out). Either way the runbook's \"Activated webhook flips the provider\" is wrong; correct the runbook."],
+      sql: ["tr"] },
+    { id: "ACT-3", p: "P1", title: "Banner and reminder hide once Setup is complete",
+      steps: ["Complete every step: terms (if on), region, tenant consent, add and grant at least one site, Teams activity consent.", "Reload Setup.", "Add another site but don't grant it; reload.", "Grant it; reload."],
+      expected: ["With every step complete: no banner and no Step 4 reminder.", "With an ungranted site: banner and reminder are back.", "After granting: hidden again.", "Note: hiding doesn't mean each site has been opened once in the app yet; check that in R&U separately."] },
+    { id: "ACT-4", p: "P2", title: "Reset T-ZOHO for the next test (housekeeping)",
+      steps: ["Unsubscribe the test subscription.", "Put T-ZOHO back to ZoHo in every master that holds it."],
+      expected: ["<code>TenantRegions</code> shows ZoHoBilling again with a real region; Function1 (PRE-4) agrees."],
+      sql: ["resetZoho", "tr"] },
+  ]
+},
+{
+  id: "LATE", title: "Late detection at Setup (the new email)",
+  intro: "Simulates the landing check missing a ZoHo customer (Function1 down or slow). You clear the flag on a test subscription so Setup has to catch it. The provider must still be ZoHoBilling when Setup runs: do these before the daily reconcile switches it, or reset with ACT-4.",
+  tests: [
+    { id: "LATE-1", p: "P1", title: "Already active: one email, \"billed by both\" wording",
+      pre: "An activated T-ZOHO subscription whose TenantRegions row is still ZoHoBilling.",
+      steps: ["Clear the flag on the subscription (SQL below).", "Open Setup as the customer.", "Reload Setup twice more."],
+      expected: [
+        "Flag set again; banner appears unless every Setup step is already complete (no \"waiting\" paragraph, because it is active).",
+        "ApplicationLog has \"Existing ZoHo customer detected at Setup (missed at landing): …\".",
+        "ONE email to the PendingActivation recipients, subject \"Existing ZoHo customer detected after purchase: &lt;name&gt; [Existing ZoHo customer]\".",
+        "Body has the subscription id, status <code>Subscribed</code>, tenant, region, and \"…the customer is now billed by both ZoHo and Microsoft. Cancel ALL of the customer's ZoHo subscriptions today…\" plus the runbook name.",
+        "Never sent to the customer.",
+        "Reloads send nothing more."],
+      sql: ["clearFlag", "sub", "log"] },
+    { id: "LATE-2", p: "P1", title: "Not yet active: \"Do NOT activate\" wording and the region locks",
+      pre: "A held T-ZOHO subscription still in PendingActivation (e.g. from LAND-6, before you activate it).",
+      steps: ["Clear the flag.", "Open Setup."],
+      expected: ["One email whose body says \"This subscription is not active yet and is now held for you. Do NOT activate it until the ZoHo -> Marketplace migration pre-checks are done…\"", "Banner with the \"waiting\" paragraph; region step locked (as HELD-1)."],
+      sql: ["clearFlag", "sub", "consent"] },
+    { id: "LATE-3", p: "P2", title: "No recipients: nothing sent, error logged, page still works",
+      steps: ["Save the PendingActivation template's current To/Bcc, then blank them.", "Repeat LATE-1 (clear the flag, open Setup).", "Restore the template."],
+      expected: ["Setup page loads normally with the banner.", "No email.", "Error in the CustomerSite log: \"Late ZoHo detection for … NOT emailed: the PendingActivation email template has no recipients.\""],
+      sql: ["tplBlank", "tpl"] },
+    { id: "LATE-4", p: "P2", title: "SMTP failure does not break Setup",
+      steps: ["Temporarily set <code>SMTPHost</code> to an invalid host.", "Repeat LATE-1.", "Restore SMTPHost."],
+      expected: ["Setup page loads normally; the flag is set and the ApplicationLog row is written.", "The send failure is logged (by the email service, or \"Late ZoHo detection email failed for …\")."] },
+  ]
+},
+{
+  id: "BTN", title: "Activate-button path (automatic activation switched off)",
+  intro: "Covers the customer's Activate button, used when IsAutomaticProvisioningSupported is false.",
+  tests: [
+    { id: "BTN-1", p: "P2", title: "ZoHo customer clicking Activate is held",
+      pre: "T-ZOHO reset (ACT-4); automatic activation switched off.",
+      steps: ["Switch <code>IsAutomaticProvisioningSupported</code> off.", "Buy from T-ZOHO and land; click Activate.", "Restore the setting afterwards."],
+      expected: ["After the click: status <code>PendingActivation</code>, flag set.", "Blue notice with the ZoHo customer message (not a red error).", "One email tagged <code>[Existing ZoHo customer]</code>."],
+      sql: ["autoOff", "sub"] },
+    { id: "BTN-2", p: "P2", title: "Non-ZoHo customer clicking Activate behaves as before",
+      pre: "T-NEW; automatic activation still off.",
+      steps: ["Buy, land, click Activate."],
+      expected: ["Status <code>PendingActivation</code> with the generic message, as before the change.", "Email only if <code>IsEmailEnabledForPendingActivation</code> is on; no hold tag."] },
+  ]
+},
+{
+  id: "REG", title: "Regression",
+  intro: "Quick checks that the normal journey is unchanged.",
+  tests: [
+    { id: "REG-1", p: "P1", title: "Normal customer: full Setup with no banner",
+      pre: "Subscription from LAND-2.",
+      steps: ["Complete Setup end to end."],
+      expected: ["No migration banner or Step 4 reminder at any point.", "Region auto-detect, consent, sites and Teams consent work as before."] },
+    { id: "REG-2", p: "P2", title: "Plan change and unsubscribe emails unchanged",
+      steps: ["Change plan and then unsubscribe on a normal subscription."],
+      expected: ["Same emails as before (no hold tag or red box)."] },
+    { id: "REG-3", p: "P2", title: "AdminSite activation of a held subscription",
+      steps: ["Activate a held private-plan subscription from the AdminSite."],
+      expected: ["Activates as before; activation email (if on) has no hold tag."] },
+  ]
+},
+];
+
+const KEY = "zoho-hold-testplan-v1";
+let state = JSON.parse(localStorage.getItem(KEY) || "{}");
+state.results = state.results || {};
+state.meta = state.meta || {};
+const save = () => localStorage.setItem(KEY, JSON.stringify(state));
+const STATUS_LABEL = { todo: "Not run", pass: "Pass", fail: "Fail", blocked: "Blocked", na: "N/A" };
+const esc = s => s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+function toast(msg) {
+  const t = document.getElementById("toast");
+  t.textContent = msg; t.classList.add("show");
+  setTimeout(() => t.classList.remove("show"), 1600);
+}
+
+function render() {
+  const root = document.getElementById("groups");
+  root.innerHTML = GROUPS.map(g => `
+    <section class="group" data-group="${g.id}">
+      <h2>${g.id} &middot; ${g.title}</h2>
+      <p class="intro">${g.intro}</p>
+      ${g.tests.map(t => {
+        const r = state.results[t.id] || {};
+        const s = r.status || "todo";
+        return `
+        <details class="test" data-id="${t.id}" data-status="${s}" data-prio="${t.p}">
+          <summary>
+            <span class="chev">&#9656;</span>
+            <span class="tid">${t.id}</span>
+            <span class="ttitle">${t.title}</span>
+            <span class="prio ${t.p.toLowerCase()}">${t.p}</span>
+            <span class="pill ${s}">${STATUS_LABEL[s]}</span>
+          </summary>
+          <div class="body">
+            ${t.pre ? `<h4>Needs</h4><p style="margin:0">${t.pre}</p>` : ""}
+            <h4>Steps</h4><ol>${t.steps.map(x => `<li>${x}</li>`).join("")}</ol>
+            <h4>Expected</h4><ul>${t.expected.map(x => `<li>${x}</li>`).join("")}</ul>
+            ${t.sql ? `<h4>SQL (run in SSMS)</h4>${t.sql.map(k => `<pre><button class="copy" data-sql="${k}">Copy</button>${esc(SQL[k])}</pre>`).join("")}` : ""}
+            <div class="result">
+              ${["pass", "fail", "blocked", "na", "todo"].map(k => `<button class="sbtn ${s === k ? "on" : ""}" data-s="${k}">${STATUS_LABEL[k]}</button>`).join("")}
+              <span class="stamp">${r.at ? "Updated " + new Date(r.at).toLocaleString() : ""}</span>
+              <textarea placeholder="Notes: what you saw, subscription id, screenshots…">${r.notes ? esc(r.notes) : ""}</textarea>
+            </div>
+          </div>
+        </details>`;
+      }).join("")}
+    </section>`).join("");
+  wire();
+  summarize();
+  filter();
+}
+
+function wire() {
+  document.querySelectorAll(".test").forEach(el => {
+    const id = el.dataset.id;
+    el.querySelectorAll(".sbtn").forEach(b => b.addEventListener("click", () => {
+      const r = state.results[id] = state.results[id] || {};
+      r.status = b.dataset.s; r.at = Date.now(); save();
+      el.dataset.status = r.status;
+      el.querySelectorAll(".sbtn").forEach(x => x.classList.toggle("on", x === b));
+      const pill = el.querySelector(".pill");
+      pill.className = "pill " + r.status; pill.textContent = STATUS_LABEL[r.status];
+      el.querySelector(".stamp").textContent = "Updated " + new Date(r.at).toLocaleString();
+      summarize(); filter();
+    }));
+    el.querySelector("textarea").addEventListener("input", e => {
+      const r = state.results[id] = state.results[id] || {};
+      r.notes = e.target.value; save();
+    });
+  });
+  document.querySelectorAll("pre button.copy").forEach(b => b.addEventListener("click", e => {
+    e.preventDefault();
+    navigator.clipboard.writeText(SQL[b.dataset.sql]).then(() => toast("SQL copied"));
+  }));
+}
+
+function allTests() { return GROUPS.flatMap(g => g.tests.map(t => ({ ...t, group: g }))); }
+
+function summarize() {
+  const tests = allTests();
+  const c = { todo: 0, pass: 0, fail: 0, blocked: 0, na: 0 };
+  tests.forEach(t => c[(state.results[t.id] || {}).status || "todo"]++);
+  const n = tests.length;
+  const colors = { pass: "var(--pass)", fail: "var(--fail)", blocked: "var(--blocked)", na: "var(--na)" };
+  document.getElementById("bar").innerHTML = ["pass", "fail", "blocked", "na"]
+    .map(k => `<span style="width:${100 * c[k] / n}%;background:${colors[k]}" title="${STATUS_LABEL[k]}: ${c[k]}"></span>`).join("");
+  document.getElementById("counts").innerHTML =
+    `<span><b>${n - c.todo}</b> of ${n} run</span>` +
+    ["pass", "fail", "blocked", "na", "todo"].map(k => `<span>${STATUS_LABEL[k]}: <b>${c[k]}</b></span>`).join("");
+}
+
+function filter() {
+  const fs = document.getElementById("f-status").value;
+  const fp = document.getElementById("f-prio").value;
+  const q = document.getElementById("f-text").value.trim().toLowerCase();
+  document.querySelectorAll(".test").forEach(el => {
+    const okS = fs === "all" || el.dataset.status === fs;
+    const okP = fp === "all" || el.dataset.prio === fp;
+    const okQ = !q || el.textContent.toLowerCase().includes(q);
+    el.classList.toggle("hidden", !(okS && okP && okQ));
+  });
+  document.querySelectorAll("section.group").forEach(s =>
+    s.classList.toggle("hidden", !s.querySelector(".test:not(.hidden)")));
+}
+
+function markdown() {
+  const m = state.meta;
+  const lines = [
+    "# Test results: ZoHo customer hold, banner and publisher emails", "",
+    `Tester: ${m.tester || "-"}  `, `Environment: ${m.env || "-"}  `, `Build: ${m.build || "-"}  `,
+    `Exported: ${new Date().toLocaleString()}`, "",
+  ];
+  const tests = allTests();
+  const c = {}; tests.forEach(t => { const s = (state.results[t.id] || {}).status || "todo"; c[s] = (c[s] || 0) + 1; });
+  lines.push("Summary: " + Object.keys(STATUS_LABEL).map(k => `${STATUS_LABEL[k]} ${c[k] || 0}`).join(", "), "");
+  GROUPS.forEach(g => {
+    lines.push(`## ${g.id}: ${g.title}`, "", "| Test | Priority | Result | Notes |", "|---|---|---|---|");
+    g.tests.forEach(t => {
+      const r = state.results[t.id] || {};
+      const notes = (r.notes || "").replace(/\|/g, "\\|").replace(/\r?\n/g, "<br>");
+      lines.push(`| ${t.id} ${t.title} | ${t.p} | ${STATUS_LABEL[r.status || "todo"]} | ${notes} |`);
+    });
+    lines.push("");
+  });
+  return lines.join("\n");
+}
+
+["tester", "env", "build"].forEach(k => {
+  const el = document.getElementById("m-" + k);
+  el.value = state.meta[k] || "";
+  el.addEventListener("input", () => { state.meta[k] = el.value; save(); });
+});
+["f-status", "f-prio"].forEach(id => document.getElementById(id).addEventListener("change", filter));
+document.getElementById("f-text").addEventListener("input", filter);
+document.getElementById("b-expand").addEventListener("click", () => document.querySelectorAll(".test:not(.hidden)").forEach(d => d.open = true));
+document.getElementById("b-collapse").addEventListener("click", () => document.querySelectorAll(".test").forEach(d => d.open = false));
+document.getElementById("b-copy").addEventListener("click", () => navigator.clipboard.writeText(markdown()).then(() => toast("Results copied as Markdown")));
+document.getElementById("b-download").addEventListener("click", () => {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([markdown()], { type: "text/markdown" }));
+  a.download = "zoho-hold-test-results-" + new Date().toISOString().slice(0, 10) + ".md";
+  a.click(); URL.revokeObjectURL(a.href);
+});
+document.getElementById("b-reset").addEventListener("click", () => {
+  if (!confirm("Clear every result and note in this browser?")) return;
+  state = { results: {}, meta: state.meta }; save(); render();
+});
+window.addEventListener("beforeprint", () => document.querySelectorAll(".test").forEach(d => d.open = true));
+
+render();
+</script>
+</body>
+</html>

@@ -23,6 +23,39 @@ public class SetupViewModel
     public string PlanId { get; set; }
     public Guid TenantId { get; set; }
 
+    /// <summary>
+    /// The tenant already runs Read and Understood under ZoHo (direct) billing, so completing Setup
+    /// moves it to this Marketplace subscription. Drives the migration banner. From the persisted
+    /// Subscriptions.ZoHoMigrationDetectedUtc, because the live lookup stops reporting ZoHo once the
+    /// region step has run.
+    /// </summary>
+    public bool ExistingZoHoCustomer { get; set; }
+
+    /// <summary>
+    /// An existing ZoHo customer whose Marketplace subscription is still waiting for the publisher to
+    /// activate it. The region step is held (not auto-saved) until then.
+    /// </summary>
+    public bool AwaitingPublisherActivation { get; set; }
+
+    /// <summary>
+    /// Every checklist step is complete: terms (when required), region, consent, every enrolled site
+    /// granted, and Teams activity consent.
+    /// </summary>
+    public bool SetupComplete =>
+        this.Step1 == StepState.Complete
+        && (this.StepTerms == StepState.Complete || (this.Terms != null && !this.Terms.Required))
+        && this.Step2 == StepState.Complete
+        && this.Step3 == StepState.Complete
+        && this.Step4 == StepState.Complete
+        && this.Step5 == StepState.Complete;
+
+    /// <summary>
+    /// Show the ZoHo migration banner and the site-step reminder: an existing ZoHo customer whose
+    /// Setup is not yet complete. Comes back if Setup becomes incomplete again (e.g. a site is added
+    /// and not yet granted).
+    /// </summary>
+    public bool ShowZoHoMigrationNotice => this.ExistingZoHoCustomer && !this.SetupComplete;
+
     public StepState Step1 { get; set; } = StepState.Complete;
 
     /// <summary>
