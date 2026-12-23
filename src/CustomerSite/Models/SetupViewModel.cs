@@ -50,11 +50,18 @@ public class SetupViewModel
         && this.Step5 == StepState.Complete;
 
     /// <summary>
-    /// Show the ZoHo migration banner and the site-step reminder: an existing ZoHo customer whose
-    /// Setup is not yet complete. Comes back if Setup becomes incomplete again (e.g. a site is added
-    /// and not yet granted).
+    /// Show the ZoHo migration banner and the site-step reminder for an existing ZoHo customer -- also
+    /// once Setup is complete: that can be a day before Read and Understood moves the tenant onto this
+    /// subscription, and each site still has to be opened once after the move.
     /// </summary>
-    public bool ShowZoHoMigrationNotice => this.ExistingZoHoCustomer && !this.SetupComplete;
+    public bool ShowZoHoMigrationNotice => this.ExistingZoHoCustomer;
+
+    /// <summary>
+    /// Setup's Function1 lookup shows the tenant already moved onto Marketplace billing (TenantRegions
+    /// provider MarketplaceSaaS). Chooses the "open the app on each site now" wording; false (the
+    /// "before the move" wording) when the lookup didn't run, failed or still shows ZoHo.
+    /// </summary>
+    public bool TenantMovedToMarketplace { get; set; }
 
     public StepState Step1 { get; set; } = StepState.Complete;
 

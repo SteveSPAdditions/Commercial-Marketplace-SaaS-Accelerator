@@ -30,6 +30,17 @@ public class TenantRegionInfo
     /// row, so on its own this does not mean the tenant is a ZoHo customer. See ZoHoTenantGuard.
     /// </summary>
     public string SubscriptionProvider { get; set; }
+
+    /// <summary>
+    /// Function1's explicit ZoHo answer (sent CheckZoHoPlans): true when the tenant has, or has had, a
+    /// ZoHo plan -- with or without a region; false when the checks ran and found none (including no
+    /// TenantRegions row); null when a check could not run (<see cref="ZoHoCheckError"/> says why) or an
+    /// older Function1 did not answer. See ZoHoTenantGuard.
+    /// </summary>
+    public bool? HasZoHoPlan { get; set; }
+
+    /// <summary>Why <see cref="HasZoHoPlan"/> is null, when a check could not run; otherwise null.</summary>
+    public string ZoHoCheckError { get; set; }
 }
 
 /// <summary>A single region selector entry: {key, text}.</summary>

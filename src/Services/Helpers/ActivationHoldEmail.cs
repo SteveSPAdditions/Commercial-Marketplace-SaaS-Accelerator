@@ -79,7 +79,9 @@ public static class ActivationHoldEmail
     /// <param name="subscriptionName">The subscription name.</param>
     /// <param name="subscriptionStatus">The local subscription status when detected.</param>
     /// <param name="tenantId">The purchaser tenant.</param>
-    /// <param name="region">The tenant's Read and Understood region.</param>
+    /// <param name="region">The tenant's Read and Understood region ("?" when it has none).</param>
+    /// <param name="planId">The Marketplace plan id.</param>
+    /// <param name="tenantAlreadyMarketplace">Whether TenantRegions already shows MarketplaceSaaS (null = not known).</param>
     public static EmailContentModel ForLateZoHoDetection(
         EmailTemplate template,
         IApplicationConfigRepository config,
@@ -87,7 +89,9 @@ public static class ActivationHoldEmail
         string subscriptionName,
         string subscriptionStatus,
         Guid tenantId,
-        string region)
+        string region,
+        string planId = null,
+        bool? tenantAlreadyMarketplace = null)
     {
         if (template == null || (string.IsNullOrWhiteSpace(template.ToRecipients) && string.IsNullOrWhiteSpace(template.Bcc)))
         {
@@ -95,14 +99,21 @@ public static class ActivationHoldEmail
         }
 
         var isActive = subscriptionStatus == SubscriptionStatusEnumExtension.Subscribed.ToString();
-        var action = isActive
-            ? "This subscription is already active, so the customer is now billed by both ZoHo and Microsoft. "
-              + "Agree the site inventory and any residual ZoHo credit with them, and cancel ALL of their ZoHo subscriptions as soon as "
-              + "TenantRegions shows MarketplaceSaaS for the tenant (the daily region reconcile, the day after Setup saves the region), "
-              + "not before: until then the tenant still runs as ZoHo."
+        var action = (isActive
+            ? "This subscription is already active, so a customer whose ZoHo plans are still live is now billed by both ZoHo and Microsoft. "
+              + "Agree the site inventory and any residual ZoHo credit with them. "
             : "This subscription is not active yet and is now held for you. Do NOT activate it until the ZoHo -> Marketplace "
               + "migration pre-checks are done: agree the site inventory and the residual ZoHo credit with the customer, and for "
-              + "enterprise-private set TenantRegions.MeteredUserThreshold in every regional master.";
+              + "enterprise-private set TenantRegions.MeteredUserThreshold in every regional master. ")
+            + ActivationHoldPolicy.ZoHoPublisherGuidance(planId, tenantAlreadyMarketplace, includeActivationAdvice: !isActive);
+
+        // A very old ZoHo row (old trials, testing plans) has no region. The daily ZoHo sync copies the
+        // ZoHo customer record's region over TenantRegions.AzureRegion, so it has to be set there.
+        if (string.IsNullOrWhiteSpace(region) || region == "?")
+        {
+            action += " Read and Understood has no region for this tenant, so Setup cannot continue: set the region on the tenant's "
+                + "ZoHo customer record (the daily ZoHo sync copies it over TenantRegions.AzureRegion), not only in TenantRegions.";
+        }
 
         var name = string.IsNullOrWhiteSpace(subscriptionName) ? subscriptionId.ToString() : subscriptionName;
         var body =

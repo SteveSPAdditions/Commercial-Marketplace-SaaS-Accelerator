@@ -415,6 +415,13 @@ public class HomeController : BaseController
             subscriptionDetail.MeteredUserThreshold = this.subscriptionTenantConsentRepository
                 .GetByAmpSubscriptionId(subscriptionId)?.MeteredUserThreshold;
 
+            // ZoHo hold: email was the only warning; show the same publisher reason beside Activate.
+            subscriptionDetail.ZoHoMigrationDetectedUtc = this.subscriptionRepo.GetById(subscriptionId, true)?.ZoHoMigrationDetectedUtc;
+            if (subscriptionDetail.ZoHoMigrationDetectedUtc.HasValue)
+            {
+                subscriptionDetail.ZoHoPublisherReason = ActivationHoldPolicy.ZoHoPublisherReason(oldValue.PlanId);
+            }
+
             // Terms gate: who accepted the Marketplace terms + amendment on the customer portal, and when.
             var terms = this.termsAcceptanceService.GetStatus(subscriptionId);
             subscriptionDetail.TermsAcceptanceRequired = terms.Required;

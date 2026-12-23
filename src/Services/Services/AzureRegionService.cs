@@ -16,6 +16,7 @@ using Marketplace.SaaS.Accelerator.DataAccess.Entities;
 using Marketplace.SaaS.Accelerator.Services.Configurations;
 using Marketplace.SaaS.Accelerator.Services.Contracts;
 using Marketplace.SaaS.Accelerator.Services.Models;
+using Marketplace.SaaS.Accelerator.Services.Utilities;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.Logging;
 
@@ -68,13 +69,18 @@ public class AzureRegionService : IAzureRegionService
         var unassignedSelectors = new List<RegionSelector>();
         var unassignedSelectorKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
+        // Function1's explicit ZoHo answer, combined across every region that answered: true from any
+        // region is kept even when that region could not identify the tenant (a ZoHo row with no
+        // region answers AzRegion "?"), and one region's null never becomes false.
+        var zoHo = new ZoHoPlanAnswerAccumulator();
+
         foreach (var (region, url) in candidates)
         {
             try
             {
                 using var req = new HttpRequestMessage(HttpMethod.Post, url)
                 {
-                    Content = JsonContent.Create(new { tenantId = tenantId.ToString() }),
+                    Content = JsonContent.Create(new { tenantId = tenantId.ToString(), checkZoHoPlans = true }),
                 };
                 using var resp = await this.httpClient.SendAsync(req, ct).ConfigureAwait(false);
 
@@ -95,6 +101,8 @@ public class AzureRegionService : IAzureRegionService
                     errors.Add($"[{region}] empty body");
                     continue;
                 }
+
+                zoHo.Add(region, parsed.HasZoHoPlan, parsed.ZoHoCheckError);
 
                 var azRegion = string.IsNullOrWhiteSpace(parsed.AzRegion) ? "?" : parsed.AzRegion;
                 if (azRegion == "?")
@@ -130,14 +138,17 @@ public class AzureRegionService : IAzureRegionService
                     continue;
                 }
 
-                return new TenantRegionInfo
-                {
-                    AzRegion = azRegion,
-                    AzureRegionSelectors = parsed.AzureRegionSelectors ?? new List<RegionSelector>(),
-                    Error = parsed.Error,
-                    IsFallback = false,
-                    SubscriptionProvider = parsed.SubscriptionProvider,
-                };
+                return this.WithZoHoAnswer(
+                    new TenantRegionInfo
+                    {
+                        AzRegion = azRegion,
+                        AzureRegionSelectors = parsed.AzureRegionSelectors ?? new List<RegionSelector>(),
+                        Error = parsed.Error,
+                        IsFallback = false,
+                        SubscriptionProvider = parsed.SubscriptionProvider,
+                    },
+                    zoHo,
+                    tenantId);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
@@ -158,15 +169,42 @@ public class AzureRegionService : IAzureRegionService
         // (incl. E5 DEV/LH), and the union is rollout-order-independent.
         if (unassignedSelectors.Count > 0)
         {
-            return new TenantRegionInfo
-            {
-                AzRegion = "?",
-                AzureRegionSelectors = unassignedSelectors,
-                IsFallback = false,
-            };
+            return this.WithZoHoAnswer(
+                new TenantRegionInfo
+                {
+                    AzRegion = "?",
+                    AzureRegionSelectors = unassignedSelectors,
+                    IsFallback = false,
+                },
+                zoHo,
+                tenantId);
         }
 
-        return this.FallbackResponse("All AzRegionSvc endpoints failed: " + string.Join("; ", errors));
+        // Even the fallback keeps a ZoHo answer a region did give (e.g. "?" with no selectors).
+        return this.WithZoHoAnswer(
+            this.FallbackResponse("All AzRegionSvc endpoints failed: " + string.Join("; ", errors)),
+            zoHo,
+            tenantId);
+    }
+
+    /// <summary>
+    /// Stamps the combined ZoHo answer onto a lookup result, logging every null answer as a Warning
+    /// (with the regions' reasons, or "no region answered"). Until the open decision is answered, a null answer keeps today's behaviour
+    /// (ZoHoTenantGuard's old region + provider rule).
+    /// </summary>
+    private TenantRegionInfo WithZoHoAnswer(TenantRegionInfo info, ZoHoPlanAnswerAccumulator zoHo, Guid tenantId)
+    {
+        info.HasZoHoPlan = zoHo.HasZoHoPlan;
+        info.ZoHoCheckError = zoHo.ZoHoCheckError;
+        var warning = zoHo.NullAnswerWarning;
+        if (warning != null)
+        {
+            this.logger.LogWarning(
+                "Function1 ZoHo plan check could not run for tenant {TenantId}; falling back to the region + provider rule: {Reason}",
+                tenantId, warning);
+        }
+
+        return info;
     }
 
     /// <summary>
@@ -415,5 +453,7 @@ public class AzureRegionService : IAzureRegionService
         public List<RegionSelector> AzureRegionSelectors { get; set; }
         public string Error { get; set; }
         public string SubscriptionProvider { get; set; }
+        public bool? HasZoHoPlan { get; set; }
+        public string ZoHoCheckError { get; set; }
     }
 }

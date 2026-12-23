@@ -2,10 +2,13 @@
 @*
     Shown when the tenant already ran Read and Understood under a direct (ZoHo) subscription. Each
     site moves across only when it is enrolled here (granted access) AND the Read and Understood app
-    is then opened on it -- that first open converts the site's subscription record (R&U
-    InitialiseSaasTenant). Once the tenant has switched to Marketplace, R&U skips every site that has
-    not been granted access. So the customer must be told to do both, for every site they keep.
-    Deliberately makes no promise that sites convert automatically, and none about refunds.
+    is then opened on it AFTER R&U has switched the tenant to Marketplace (normally the day after
+    Setup saves the region) -- that first open converts the site's subscription record (R&U
+    InitialiseSaasTenant); an open before the switch converts nothing. Once the tenant has switched,
+    R&U skips every site that has not been granted access. So the customer must be told to do both,
+    for every site they keep. TenantMovedToMarketplace (Setup's lookup) picks the wording; unknown
+    means "before". Shown after Setup completes too. Deliberately makes no promise that sites convert
+    automatically, and none about refunds.
 *@
 <div class="setup-migration-notice" role="note">
     <p class="setup-migration-notice__title">
@@ -20,22 +23,40 @@
         </p>
     }
     <p>
-        Your organisation already uses Read and Understood under a direct (non-Marketplace)
-        subscription, which this Marketplace subscription replaces. Each site moves across separately:
+        Your organisation already has, or has previously had, Read and Understood under a direct
+        (non-Marketplace) subscription, which this Marketplace subscription replaces. Each site moves
+        across separately:
     </p>
-    <ol>
-        <li>
-            In <strong>SharePoint sites</strong> below, add every site you want to keep using
-            Read and Understood on, and grant access to each one.
-        </li>
-        <li>
-            Wait a few minutes after granting access, then open the Read and Understood app on each of
-            those sites once. That first open moves the site onto this subscription.
-        </li>
-    </ol>
+    @if (Model.TenantMovedToMarketplace)
+    {
+        <ol>
+            <li>
+                In <strong>SharePoint sites</strong> below, add every site you want to keep using
+                Read and Understood on, and grant access to each one.
+            </li>
+            <li>
+                Your organisation has now moved onto this subscription: open the Read and Understood app
+                once on each of those sites. That first open moves the site across.
+            </li>
+        </ol>
+    }
+    else
+    {
+        <ol>
+            <li>
+                In <strong>SharePoint sites</strong> below, add every site you want to keep using
+                Read and Understood on, and grant access to each one now.
+            </li>
+            <li>
+                After your organisation moves onto this subscription, normally the day after setup saves
+                your region, open the Read and Understood app once on each of those sites. That first open
+                moves the site across; opening it before the move changes nothing.
+            </li>
+        </ol>
+    }
     <p>
-        Once setup is under way, Read and Understood pauses on any site that has not been added and
-        granted access here (no reminders or acknowledgement tracking). After your direct subscription is
+        After the move, Read and Understood pauses on any site that has not been added and granted
+        access here (no reminders or acknowledgement tracking). After your direct subscription is
         cancelled, a site that has been granted access but not yet opened is also paused until it is
         opened. We cancel your direct subscription for you and will contact you about any remaining
         value on it.

@@ -169,6 +169,17 @@
                         }
                     </dl>
                 </div>
+                @if (Model.ZoHoMigrationDetectedUtc.HasValue
+                     && (Model.SubscriptionStatus == SubscriptionStatusEnumExtension.PendingFulfillmentStart
+                         || Model.SubscriptionStatus == SubscriptionStatusEnumExtension.PendingActivation
+                         || Model.SubscriptionStatus == SubscriptionStatusEnumExtension.ActivationFailed))
+                {
+                    <div class="alert alert-danger mt-3" role="alert">
+                        <strong>Existing ZoHo customer</strong> &mdash; detected @Model.ZoHoMigrationDetectedUtc.Value.ToString("yyyy-MM-dd HH:mm") UTC.
+                        Run the ZoHo &rarr; Marketplace migration before you activate.
+                        <div class="mt-2">@Model.ZoHoPublisherReason</div>
+                    </div>
+                }
                 <div style="text-align: right !important;">
                     @if (Model.SubscriptionStatus == SubscriptionStatusEnumExtension.Subscribed || Model.SubscriptionStatus == SubscriptionStatusEnumExtension.UnsubscribeFailed)
                     {

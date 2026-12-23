@@ -306,6 +306,7 @@ public class SetupController : BaseController
         else if (tenantId != Guid.Empty)
         {
             var lookup = await this.regionService.GetTenantRegionAsync(tenantId, ct).ConfigureAwait(false);
+            vm.TenantMovedToMarketplace = ZoHoTenantGuard.IsAlreadyMarketplace(lookup) == true;
             // A positively detected region is used as-is, even if it isn't in the customer-facing
             // selector list (e.g. an internal/dev region): detection wins over the offered list.
             var detected = !lookup.IsFallback
@@ -321,22 +322,7 @@ public class SetupController : BaseController
             {
                 vm.ExistingZoHoCustomer = true;
                 vm.AwaitingPublisherActivation = IsAwaitingPublisherActivation(subscription.SubscriptionStatus);
-                if (this.subscriptionRepo.MarkZoHoMigrationDetected(subscriptionId, DateTime.UtcNow))
-                {
-                    var message = $"Existing ZoHo customer detected at Setup (missed at landing): subscription {subscriptionId} ({subscription.SubscriptionStatus}), tenant {tenantId}, R&U region {lookup.AzRegion}. "
-                        + "If already activated it is now billed by both ZoHo and Microsoft -- follow the ZoHo -> Marketplace migration runbook now.";
-                    this.logger.Error(HttpUtility.HtmlEncode(message));
-                    try
-                    {
-                        await this.applicationLogService.AddApplicationLog(message).ConfigureAwait(false);
-                    }
-                    catch (Exception logEx)
-                    {
-                        this.logger.Error($"Could not write the late-ZoHo-detection ApplicationLog row for {subscriptionId}: {logEx.Message}", logEx);
-                    }
-
-                    this.SendLateZoHoDetectionAlert(subscription, tenantId, lookup.AzRegion);
-                }
+                await this.RecordLateZoHoDetectionAsync(subscription, tenantId, lookup, "Setup").ConfigureAwait(false);
             }
 
             if (vm.AwaitingPublisherActivation)
@@ -540,7 +526,39 @@ public class SetupController : BaseController
     /// Sent once: the caller only reaches here when the flag was newly set. Never throws -- a mail
     /// failure must not break the Setup page; the Error log and ApplicationLog row remain.
     /// </summary>
-    private void SendLateZoHoDetectionAlert(Marketplace.SaaS.Accelerator.DataAccess.Entities.Subscriptions subscription, Guid tenantId, string region)
+    /// <summary>
+    /// Flags a ZoHo tenant that the landing page missed and, the first time only, logs it and emails
+    /// the publisher. Returns true when this call newly set the flag.
+    /// </summary>
+    private async Task<bool> RecordLateZoHoDetectionAsync(
+        Marketplace.SaaS.Accelerator.DataAccess.Entities.Subscriptions subscription,
+        Guid tenantId,
+        TenantRegionInfo lookup,
+        string where)
+    {
+        var subscriptionId = subscription.AmpsubscriptionId;
+        if (!this.subscriptionRepo.MarkZoHoMigrationDetected(subscriptionId, DateTime.UtcNow))
+        {
+            return false;
+        }
+
+        var message = $"Existing ZoHo customer detected at {where} (missed at landing): subscription {subscriptionId} ({subscription.SubscriptionStatus}), tenant {tenantId}, R&U region {lookup?.AzRegion}. "
+            + "If already activated it is now billed by both ZoHo and Microsoft -- follow the ZoHo -> Marketplace migration runbook now.";
+        this.logger.Error(HttpUtility.HtmlEncode(message));
+        try
+        {
+            await this.applicationLogService.AddApplicationLog(message).ConfigureAwait(false);
+        }
+        catch (Exception logEx)
+        {
+            this.logger.Error($"Could not write the late-ZoHo-detection ApplicationLog row for {subscriptionId}: {logEx.Message}", logEx);
+        }
+
+        this.SendLateZoHoDetectionAlert(subscription, tenantId, lookup?.AzRegion, ZoHoTenantGuard.IsAlreadyMarketplace(lookup));
+        return true;
+    }
+
+    private void SendLateZoHoDetectionAlert(Marketplace.SaaS.Accelerator.DataAccess.Entities.Subscriptions subscription, Guid tenantId, string region, bool? tenantAlreadyMarketplace)
     {
         try
         {
@@ -552,7 +570,9 @@ public class SetupController : BaseController
                 subscription.Name,
                 subscription.SubscriptionStatus,
                 tenantId,
-                region);
+                region,
+                subscription.AmpplanId,
+                tenantAlreadyMarketplace);
             if (content == null)
             {
                 this.logger.Error(HttpUtility.HtmlEncode(
@@ -757,6 +777,21 @@ public class SetupController : BaseController
 
         // Validate against the selector list (refuse arbitrary values).
         var lookup = await this.regionService.GetTenantRegionAsync(tenantId, ct).ConfigureAwait(false);
+
+        // Last line of defence for an existing ZoHo customer that every earlier lookup missed: a
+        // posted region fans out at once, switches the tenant to Marketplace and overwrites its
+        // AzureRegion, which can point it away from its database. Flag it, alert as the page load
+        // does, save nothing and refuse.
+        if (ZoHoTenantGuard.IsExistingZoHoCustomer(lookup))
+        {
+            await this.RecordLateZoHoDetectionAsync(subscription, tenantId, lookup, "Setup region save").ConfigureAwait(false);
+            this.logger.Warn(HttpUtility.HtmlEncode(
+                $"Region POST refused for {subscriptionId}: the lookup identifies an existing ZoHo customer (posted '{azureRegion}', R&U region '{lookup.AzRegion}')."));
+            this.TempData["FlashMessage"] = ExistingRegionUnconfirmedMessage;
+            this.TempData["FlashIsError"] = true;
+            return this.RedirectToAction(nameof(Index), new { subscriptionId });
+        }
+
         if (lookup.AzureRegionSelectors == null
             || !lookup.AzureRegionSelectors.Any(s => string.Equals(s.Key, azureRegion, StringComparison.OrdinalIgnoreCase)))
         {

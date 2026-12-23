@@ -88,6 +88,16 @@ public class SubscriptionResultExtension : SubscriptionResult
     public int? MeteredUserThreshold { get; set; }
 
     /// <summary>
+    /// When the purchaser tenant was found to have, or have had, a ZoHo plan (Subscriptions.ZoHoMigrationDetectedUtc).
+    /// AdminSite shows the ZoHo migration notice beside the Activate button while this is set and the
+    /// purchase is not active.
+    /// </summary>
+    public DateTime? ZoHoMigrationDetectedUtc { get; set; }
+
+    /// <summary>The publisher-only ZoHo hold reason, for that notice.</summary>
+    public string ZoHoPublisherReason { get; set; }
+
+    /// <summary>
     /// Gets or sets a value indicating whether the customer-portal terms gate is switched on
     /// (ApplicationConfiguration TermsAcceptanceRequired).
     /// </summary>

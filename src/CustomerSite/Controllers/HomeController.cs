@@ -332,9 +332,10 @@ public class HomeController : BaseController
                         // Existing-ZoHo-customer detection, BEFORE anything can activate. Runs for every
                         // subscription still awaiting fulfillment (auto-provisioning on or off) so the
                         // flag is in place for the hold below, the Activate button and the Setup banner.
+                        var zoHoDetection = ZoHoDetection.NotRun;
                         if (subscriptionExtension.SubscriptionStatus == SubscriptionStatusEnumExtension.PendingFulfillmentStart)
                         {
-                            await this.DetectExistingZoHoCustomerAsync(newSubscription.SubscriptionId, subscriptionData.Purchaser?.TenantId).ConfigureAwait(false);
+                            zoHoDetection = await this.DetectExistingZoHoCustomerAsync(newSubscription.SubscriptionId, subscriptionData.Purchaser?.TenantId).ConfigureAwait(false);
                         }
 
                         // Self-service auto-activation: when the freshly-resolved subscription still
@@ -351,7 +352,7 @@ public class HomeController : BaseController
                         if (subscriptionExtension.SubscriptionStatus == SubscriptionStatusEnumExtension.PendingFulfillmentStart
                             && subscriptionExtension.IsAutomaticProvisioningSupported)
                         {
-                            var hold = this.EvaluateActivationHold(newSubscription.SubscriptionId, subscriptionExtension.PlanId, subscriptionData);
+                            var hold = this.EvaluateActivationHold(newSubscription.SubscriptionId, subscriptionExtension.PlanId, subscriptionData, zoHoDetection.AlreadyMarketplace);
                             if (!hold.IsHeld)
                             {
                                 return await this.AutoActivateSubscriptionAsync(
@@ -360,7 +361,10 @@ public class HomeController : BaseController
                                     subscriptionExtension.SubscriptionParameters);
                             }
 
-                            if (wasHeldForPublisher)
+                            // Already parked on an earlier visit (e.g. as a private plan) but ZoHo only detected
+                            // now: the publisher was never told it is a ZoHo tenant, so send the ZoHo hold
+                            // email this once. Later visits find the flag already set (LAND-7: no resend).
+                            if (wasHeldForPublisher && !zoHoDetection.NewlyFlagged)
                             {
                                 // Already parked on an earlier visit and the publisher already told:
                                 // restore the hold the save above reverted, and just remind the customer.
@@ -483,17 +487,18 @@ public class HomeController : BaseController
     /// </summary>
     /// <param name="subscriptionId">The subscription identifier.</param>
     /// <param name="purchaserTenantId">The purchaser tenant id (the tenant Setup provisions).</param>
-    private async Task DetectExistingZoHoCustomerAsync(Guid subscriptionId, Guid? purchaserTenantId)
+    /// <returns>Whether this call newly set the flag, and (when it ran) whether TenantRegions already shows MarketplaceSaaS.</returns>
+    private async Task<ZoHoDetection> DetectExistingZoHoCustomerAsync(Guid subscriptionId, Guid? purchaserTenantId)
     {
         if (purchaserTenantId is not Guid tenantId || tenantId == Guid.Empty)
         {
             this.logger.Warn(HttpUtility.HtmlEncode($"ZoHo customer check skipped for subscription {subscriptionId}: no purchaser tenant id."));
-            return;
+            return ZoHoDetection.NotRun;
         }
 
         if (this.subscriptionRepository.GetById(subscriptionId, true)?.ZoHoMigrationDetectedUtc.HasValue == true)
         {
-            return; // Set-once: already known, no need for another region lookup.
+            return ZoHoDetection.NotRun; // Set-once: already known, no need for another region lookup.
         }
 
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(this.HttpContext?.RequestAborted ?? CancellationToken.None);
@@ -509,16 +514,20 @@ public class HomeController : BaseController
                         $"ZoHo customer check could not run for subscription {subscriptionId} (tenant {tenantId}): {lookup.Error}. Treated as not detected."));
                 }
 
-                return;
+                return ZoHoDetection.NotRun;
             }
 
+            var alreadyMarketplace = ZoHoTenantGuard.IsAlreadyMarketplace(lookup);
             if (this.subscriptionRepository.MarkZoHoMigrationDetected(subscriptionId, DateTime.UtcNow))
             {
                 this.logger.Warn(HttpUtility.HtmlEncode(
                     $"Existing ZoHo customer detected: subscription {subscriptionId}, tenant {tenantId}, R&U region {lookup.AzRegion}."));
                 await this.applicationLogService.AddApplicationLog(
-                    $"Subscription {subscriptionId}: purchaser tenant {tenantId} is an existing ZoHo-billed Read and Understood customer (region {lookup.AzRegion}). Follow the ZoHo -> Marketplace migration runbook before activating.").ConfigureAwait(false);
+                    $"Subscription {subscriptionId}: purchaser tenant {tenantId} has, or has had, a ZoHo-billed Read and Understood plan (region {lookup.AzRegion}). Follow the ZoHo -> Marketplace migration runbook before activating.").ConfigureAwait(false);
+                return new ZoHoDetection(true, alreadyMarketplace);
             }
+
+            return new ZoHoDetection(false, alreadyMarketplace);
         }
         catch (OperationCanceledException) when (this.HttpContext?.RequestAborted.IsCancellationRequested == true)
         {
@@ -528,7 +537,16 @@ public class HomeController : BaseController
         {
             // Includes the budget timeout. Non-fatal: the landing must survive a slow or down AzRSvc.
             this.logger.Error($"ZoHo customer check failed for subscription {subscriptionId} (tenant {tenantId}); treated as not detected: {ex.Message}", ex);
+            return ZoHoDetection.NotRun;
         }
+    }
+
+    /// <summary>The result of <see cref="DetectExistingZoHoCustomerAsync"/>.</summary>
+    /// <param name="NewlyFlagged">True when this call set the subscription's ZoHo flag for the first time.</param>
+    /// <param name="AlreadyMarketplace">Whether TenantRegions already shows MarketplaceSaaS (null = not known).</param>
+    private readonly record struct ZoHoDetection(bool NewlyFlagged, bool? AlreadyMarketplace)
+    {
+        public static ZoHoDetection NotRun => new(false, null);
     }
 
     /// <summary>
@@ -538,14 +556,16 @@ public class HomeController : BaseController
     /// <param name="subscriptionId">The subscription identifier.</param>
     /// <param name="planId">The plan id.</param>
     /// <param name="trialCheckSubscription">The subscription with purchaser and trial flag populated, for the repeat-trial check.</param>
-    private ActivationHold EvaluateActivationHold(Guid subscriptionId, string planId, SubscriptionResult trialCheckSubscription)
+    /// <param name="zoHoTenantAlreadyMarketplace">For a ZoHo hold: whether TenantRegions already shows MarketplaceSaaS (null = not known).</param>
+    private ActivationHold EvaluateActivationHold(Guid subscriptionId, string planId, SubscriptionResult trialCheckSubscription, bool? zoHoTenantAlreadyMarketplace = null)
     {
         var existingZoHoCustomer = this.subscriptionRepository.GetById(subscriptionId, true)?.ZoHoMigrationDetectedUtc.HasValue == true;
         return ActivationHoldPolicy.Evaluate(
             existingZoHoCustomer,
             MeteredPlanGuard.IsPublicPlan(planId, this.saaSApiClientConfiguration?.PublicPlanIds),
             planId,
-            this.IsRepeatFreeTrial(trialCheckSubscription));
+            this.IsRepeatFreeTrial(trialCheckSubscription),
+            zoHoTenantAlreadyMarketplace);
     }
 
     /// <summary>
