@@ -268,7 +268,7 @@ const GROUPS = [
       sql: ["sub", "consent"] },
     { id: "ACT-2", p: "P1", title: "Provider switches at the next daily reconcile, not at activation",
       steps: ["Right after ACT-1, check <code>TenantRegions</code>.", "Check again after the next daily <code>SaaSInitialiseTenantRegionsHandler</code> run."],
-      expected: ["Immediately after activation: still <code>ZoHoBilling</code> (the Activated push does not switch a ZoHo row).", "After the reconcile: <code>MarketplaceSaaS</code>.", "If the customer picked the region by hand instead, it switches straight away (fan-out). Either way the runbook's \"Activated webhook flips the provider\" is wrong; correct the runbook."],
+      expected: ["Immediately after activation: still <code>ZoHoBilling</code>. In the home master only, <code>SubscriptionId</code> is filled in if it was NULL; <code>AzureRegion</code> is unchanged.", "After the reconcile (the day after Setup saves the region): <code>MarketplaceSaaS</code>, same <code>AzureRegion</code>, in every master.", "A ZoHo customer is never offered the region picker (ACT-5/ACT-6), so the immediate fan-out switch cannot happen here."],
       sql: ["tr"] },
     { id: "ACT-3", p: "P1", title: "Banner and reminder hide once Setup is complete",
       steps: ["Complete every step: terms (if on), region, tenant consent, add and grant at least one site, Teams activity consent.", "Reload Setup.", "Add another site but don't grant it; reload.", "Grant it; reload."],
