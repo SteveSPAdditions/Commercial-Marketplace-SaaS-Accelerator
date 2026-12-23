@@ -373,3 +373,6 @@ deployment/webhookbuffer.appsettings.local.json
 
 # Private Postman environments with real per-tenant values / secrets (template only is committed)
 tools/postman/*.private.postman_environment.json
+
+# C# Dev Kit language-service cache (regenerated on load)
+*.lscache
